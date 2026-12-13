@@ -1,0 +1,1017 @@
+package pe.gob.pronabec.smsnotificador
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import pe.gob.pronabec.smsnotificador.data.ApiClientFactory
+import pe.gob.pronabec.smsnotificador.data.AppPreferences
+import pe.gob.pronabec.smsnotificador.data.SimOption
+import pe.gob.pronabec.smsnotificador.data.SmsLot
+import pe.gob.pronabec.smsnotificador.data.SmsQueueItem
+import pe.gob.pronabec.smsnotificador.data.UpdatePhoneRequest
+import pe.gob.pronabec.smsnotificador.data.UpdateStatusRequest
+import pe.gob.pronabec.smsnotificador.pdf.SmsEvidencePdfGenerator
+import pe.gob.pronabec.smsnotificador.sms.SmsBatchService
+import pe.gob.pronabec.smsnotificador.sms.SmsSenderHelper
+import java.util.Date
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                PronabecSmsApp()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PronabecSmsApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { AppPreferences(context) }
+
+    var activeTab by remember { mutableIntStateOf(0) }
+    var lots by remember { mutableStateOf<List<SmsLot>>(emptyList()) }
+    var selectedLot by remember { mutableStateOf<SmsLot?>(null) }
+    var items by remember { mutableStateOf<List<SmsQueueItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(false) }
+    var busyItemId by remember { mutableStateOf<String?>(null) }
+    var errorBanner by remember { mutableStateOf<String?>(null) }
+
+    var editingItem by remember { mutableStateOf<SmsQueueItem?>(null) }
+    var editingPhone by remember { mutableStateOf("") }
+    var manualCaptureItem by remember { mutableStateOf<SmsQueueItem?>(null) }
+
+    val batchState by SmsBatchService.progress.collectAsState()
+
+    val requiredPermissions = remember {
+        buildList {
+            add(Manifest.permission.SEND_SMS)
+            add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
+    }
+
+    var hasSmsPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        hasSmsPermission = grants[Manifest.permission.SEND_SMS] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+    }
+
+    fun getApi() = ApiClientFactory.create(prefs.serverUrl, prefs.apiKey)
+
+    fun loadLots() {
+        scope.launch {
+            loading = true
+            errorBanner = null
+            try {
+                lots = withContext(Dispatchers.IO) { getApi().listLots() }
+            } catch (e: Exception) {
+                errorBanner = "Error conectando al servidor: ${e.message}"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun loadItemsForLot(lot: SmsLot) {
+        scope.launch {
+            loading = true
+            errorBanner = null
+            try {
+                items = withContext(Dispatchers.IO) { getApi().listItems(lot.excelId) }
+            } catch (e: Exception) {
+                errorBanner = "Error cargando cola SMS: ${e.message}"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val target = manualCaptureItem
+        manualCaptureItem = null
+        if (uri != null && target != null) {
+            scope.launch {
+                busyItemId = target.id
+                try {
+                    val pdfFile = withContext(Dispatchers.IO) {
+                        SmsEvidencePdfGenerator.generatePdfFromManualImage(context, uri, target)
+                    }
+                    try {
+                        val filePart = MultipartBody.Part.createFormData(
+                            "file",
+                            pdfFile.name,
+                            pdfFile.asRequestBody("application/pdf".toMediaType()),
+                        )
+                        val textType = "text/plain".toMediaType()
+                        val res = withContext(Dispatchers.IO) {
+                            getApi().uploadEvidence(
+                                id = target.id,
+                                file = filePart,
+                                estado = "ENVIADO".toRequestBody(textType),
+                                modoEvidencia = "CAPTURA_MANUAL".toRequestBody(textType),
+                                simInfo = "Captura Manual".toRequestBody(textType),
+                            )
+                        }
+                        Toast.makeText(context, "PDF guardado: ${res.fileName}", Toast.LENGTH_LONG).show()
+                        selectedLot?.let { loadItemsForLot(it) }
+                    } finally {
+                        pdfFile.delete()
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(context, "Error subiendo captura: ${e.message}", Toast.LENGTH_LONG).show()
+                } finally {
+                    busyItemId = null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasSmsPermission) {
+            permLauncher.launch(requiredPermissions)
+        }
+        loadLots()
+    }
+
+    // Refrescar cola automáticamente cuando termina o avanza el servicio masivo
+    LaunchedEffect(batchState.processed, batchState.running) {
+        if (selectedLot != null && batchState.excelId == selectedLot?.excelId) {
+            loadItemsForLot(selectedLot!!)
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text("PRONABEC SMS", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(
+                            text = selectedLot?.nombreOriginal ?: "Envío SMS + Evidencia PDF Android 16",
+                            fontSize = 11.sp,
+                            color = Color(0xFFBAE6FD),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color(0xFF0F172A),
+                    titleContentColor = Color.White,
+                    actionIconContentColor = Color.White,
+                ),
+                actions = {
+                    IconButton(onClick = {
+                        if (activeTab == 1 && selectedLot != null) loadItemsForLot(selectedLot!!)
+                        else loadLots()
+                    }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
+                    }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = activeTab == 0,
+                    onClick = { activeTab = 0; loadLots() },
+                    icon = { Icon(Icons.Default.Folder, contentDescription = "Lotes") },
+                    label = { Text("Lotes") },
+                )
+                NavigationBarItem(
+                    selected = activeTab == 1,
+                    onClick = { activeTab = 1 },
+                    icon = { Icon(Icons.Default.Sms, contentDescription = "Cola SMS") },
+                    label = { Text("Cola SMS") },
+                )
+                NavigationBarItem(
+                    selected = activeTab == 2,
+                    onClick = { activeTab = 2 },
+                    icon = { Icon(Icons.Default.Settings, contentDescription = "Configuración") },
+                    label = { Text("Config") },
+                )
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFFF1F5F9))
+                .padding(innerPadding),
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (!hasSmsPermission) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                "Falta permiso SEND_SMS para enviar mensajes.",
+                                color = Color(0xFF991B1B),
+                                fontSize = 12.sp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(onClick = { permLauncher.launch(requiredPermissions) }) {
+                                Text("Permitir", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                if (errorBanner != null) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = errorBanner ?: "",
+                            color = Color(0xFF9A3412),
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+
+                when (activeTab) {
+                    0 -> LotsScreen(
+                        lots = lots,
+                        loading = loading,
+                        onSelectLot = { lot ->
+                            selectedLot = lot
+                            activeTab = 1
+                            loadItemsForLot(lot)
+                        },
+                    )
+                    1 -> QueueScreen(
+                        lot = selectedLot,
+                        items = items,
+                        loading = loading,
+                        busyItemId = busyItemId,
+                        batchState = batchState,
+                        onStartBatch = { lot ->
+                            if (!hasSmsPermission) {
+                                permLauncher.launch(requiredPermissions)
+                                return@QueueScreen
+                            }
+                            val i = Intent(context, SmsBatchService::class.java).apply {
+                                action = SmsBatchService.ACTION_START
+                                putExtra(SmsBatchService.EXTRA_EXCEL_ID, lot.excelId)
+                            }
+                            ContextCompat.startForegroundService(context, i)
+                        },
+                        onStopBatch = {
+                            val i = Intent(context, SmsBatchService::class.java).apply {
+                                action = SmsBatchService.ACTION_STOP
+                            }
+                            context.startService(i)
+                        },
+                        onSendSingle = { item ->
+                            if (!hasSmsPermission) {
+                                permLauncher.launch(requiredPermissions)
+                                return@QueueScreen
+                            }
+                            scope.launch {
+                                busyItemId = item.id
+                                try {
+                                    val simOpt = SmsSenderHelper.listActiveSims(context)
+                                        .firstOrNull { it.subscriptionId == prefs.selectedSubId }
+                                    val simLabel = simOpt?.carrierName ?: "SIM Principal"
+                                    val res = withContext(Dispatchers.IO) {
+                                        SmsSenderHelper.sendMultipartSms(
+                                            context = context,
+                                            phoneNumber = item.telefono,
+                                            message = item.mensajeTexto,
+                                            subscriptionId = prefs.selectedSubId,
+                                            simLabel = simLabel,
+                                            useE164 = prefs.useE164Prefix,
+                                            waitForDeliveryMs = 8_000L,
+                                        )
+                                    }
+                                    if (res.ok) {
+                                        val estadoFinal = if (res.delivered) "ENTREGADO" else "ENVIADO"
+                                        val estadoPdf = if (res.delivered) "Entregado" else "Enviado"
+                                        val pdf = withContext(Dispatchers.IO) {
+                                            SmsEvidencePdfGenerator.generateAndroid16SmsEvidencePdf(
+                                                context = context,
+                                                item = item,
+                                                sentAt = Date(),
+                                                simInfo = simLabel,
+                                                deliveryStatus = estadoPdf,
+                                            )
+                                        }
+                                        try {
+                                            val filePart = MultipartBody.Part.createFormData(
+                                                "file",
+                                                pdf.name,
+                                                pdf.asRequestBody("application/pdf".toMediaType()),
+                                            )
+                                            val textType = "text/plain".toMediaType()
+                                            val uploadRes = withContext(Dispatchers.IO) {
+                                                getApi().uploadEvidence(
+                                                    id = item.id,
+                                                    file = filePart,
+                                                    estado = estadoFinal.toRequestBody(textType),
+                                                    modoEvidencia = "AUTO_PDF".toRequestBody(textType),
+                                                    simInfo = "$simLabel (subId=${res.effectiveSubId})".toRequestBody(textType),
+                                                )
+                                            }
+                                            Toast.makeText(
+                                                context,
+                                                "$estadoPdf (${res.deliveryDetail}) · ${uploadRes.fileName}",
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                        } finally {
+                                            pdf.delete()
+                                        }
+                                    } else {
+                                        withContext(Dispatchers.IO) {
+                                            getApi().updateStatus(
+                                                item.id,
+                                                UpdateStatusRequest("ERROR", simLabel, res.error),
+                                            )
+                                        }
+                                        Toast.makeText(context, res.error ?: "Error enviando SMS", Toast.LENGTH_LONG).show()
+                                    }
+                                    selectedLot?.let { loadItemsForLot(it) }
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    busyItemId = null
+                                }
+                            }
+                        },
+                        onEditPhone = { item ->
+                            editingItem = item
+                            editingPhone = item.telefono.ifBlank { item.telefonosRaw }
+                        },
+                        onAttachManual = { item ->
+                            manualCaptureItem = item
+                            imagePickerLauncher.launch("image/*")
+                        },
+                        onOpenMessagesApp = { item ->
+                            val e164 = SmsSenderHelper.formatToE164Peru(item.telefono)
+                            if (e164.isBlank()) {
+                                Toast.makeText(context, "Celular inválido para abrir en Mensajes", Toast.LENGTH_SHORT).show()
+                                return@QueueScreen
+                            }
+                            try {
+                                val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$e164")).apply {
+                                    putExtra("sms_body", item.mensajeTexto)
+                                }
+                                context.startActivity(smsIntent)
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "No se pudo abrir Google Mensajes: ${e.message}", Toast.LENGTH_LONG).show()
+                            }
+                        },
+                    )
+                    2 -> ConfigScreen(prefs = prefs)
+                }
+            }
+        }
+    }
+
+    // Diálogo para editar el celular de un becario
+    if (editingItem != null) {
+        AlertDialog(
+            onDismissRequest = { editingItem = null },
+            title = { Text("Editar Celular", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(editingItem?.nombre.orEmpty(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    if (!editingItem?.telefonosRaw.isNullOrBlank()) {
+                        Text("Columna I: ${editingItem?.telefonosRaw}", fontSize = 11.sp, color = Color.Gray)
+                    }
+                    OutlinedTextField(
+                        value = editingPhone,
+                        onValueChange = { editingPhone = it },
+                        label = { Text("Celular (9 dígitos)") },
+                        singleLine = true,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val target = editingItem ?: return@Button
+                    editingItem = null
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                getApi().updatePhone(target.id, UpdatePhoneRequest(editingPhone))
+                            }
+                            Toast.makeText(context, "Celular actualizado", Toast.LENGTH_SHORT).show()
+                            selectedLot?.let { loadItemsForLot(it) }
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }) { Text("Guardar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingItem = null }) { Text("Cancelar") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LotsScreen(
+    lots: List<SmsLot>,
+    loading: Boolean,
+    onSelectLot: (SmsLot) -> Unit,
+) {
+    if (loading && lots.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+    if (lots.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "No hay lotes en cola SMS.\nDesde la web Vue 3 abre un Marco de Trabajo y presiona 'Enviar a Cola SMS'.",
+                color = Color(0xFF475569),
+                fontSize = 13.sp,
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(lots, key = { it.excelId }) { lot ->
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectLot(lot) },
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Lote #${lot.excelId}", fontSize = 11.sp, color = Color(0xFF64748B))
+                    Text(lot.nombreOriginal, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatusChip("Pend: ${lot.pendientes}", Color(0xFFE0F2FE), Color(0xFF0369A1))
+                        StatusChip("Env: ${lot.enviados}", Color(0xFFDCFCE7), Color(0xFF15803D))
+                        if (lot.errores > 0) StatusChip("Err: ${lot.errores}", Color(0xFFFEE2E2), Color(0xFFB91C1C))
+                        if (lot.sinTelefono > 0) StatusChip("Sin Tel: ${lot.sinTelefono}", Color(0xFFFEF3C7), Color(0xFFB45309))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueScreen(
+    lot: SmsLot?,
+    items: List<SmsQueueItem>,
+    loading: Boolean,
+    busyItemId: String?,
+    batchState: pe.gob.pronabec.smsnotificador.sms.BatchProgressState,
+    onStartBatch: (SmsLot) -> Unit,
+    onStopBatch: () -> Unit,
+    onSendSingle: (SmsQueueItem) -> Unit,
+    onEditPhone: (SmsQueueItem) -> Unit,
+    onAttachManual: (SmsQueueItem) -> Unit,
+    onOpenMessagesApp: (SmsQueueItem) -> Unit,
+) {
+    if (lot == null) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text("Selecciona un lote en la pestaña 'Lotes' para ver su cola SMS.", color = Color(0xFF475569))
+        }
+        return
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Barra de acción masiva
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val pendCount = items.count { it.estado == "PENDIENTE" && it.telefono.isNotBlank() }
+                    Column(Modifier.weight(1f)) {
+                        Text(lot.nombreOriginal, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("$pendCount pendiente(s) listos para envío", fontSize = 12.sp, color = Color(0xFF64748B))
+                    }
+                    if (!batchState.running) {
+                        Button(
+                            onClick = { onStartBatch(lot) },
+                            enabled = pendCount > 0,
+                        ) {
+                            Icon(Icons.Default.Send, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Enviar Lote")
+                        }
+                    } else {
+                        Button(
+                            onClick = onStopBatch,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                        ) {
+                            Icon(Icons.Default.Stop, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Detener")
+                        }
+                    }
+                }
+
+                if (batchState.running && batchState.total > 0) {
+                    LinearProgressIndicator(
+                        progress = { batchState.processed.toFloat() / batchState.total.toFloat() },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "${batchState.currentLabel} (${batchState.sentOk} OK · ${batchState.failed} Err)",
+                        fontSize = 11.sp,
+                        color = Color(0xFF0369A1),
+                    )
+                }
+            }
+        }
+
+        if (loading && items.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            return
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items, key = { it.id }) { item ->
+                val isBusy = busyItemId == item.id
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                item.nombre,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val (bg, fg) = when (item.estado) {
+                                "ENVIADO", "ENTREGADO" -> Color(0xFFDCFCE7) to Color(0xFF15803D)
+                                "PENDIENTE" -> Color(0xFFE0F2FE) to Color(0xFF0369A1)
+                                else -> Color(0xFFFEE2E2) to Color(0xFFB91C1C)
+                            }
+                            StatusChip(item.estado, bg, fg)
+                        }
+
+                        Text(
+                            "EXP N° ${item.expediente} · DNI ${item.dni} · SIGEDO ${item.sigedo}",
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B),
+                        )
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = if (item.telefono.isNotBlank()) "Cel: ${item.telefono}" else "Sin celular",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = if (item.telefono.isNotBlank()) Color(0xFF0F172A) else Color(0xFFB91C1C),
+                            )
+                            IconButton(onClick = { onEditPhone(item) }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Editar celular", tint = Color(0xFF0284C7))
+                            }
+                        }
+
+                        if (!item.errorDetalle.isNullOrBlank()) {
+                            Text(item.errorDetalle, fontSize = 11.sp, color = Color(0xFFB91C1C))
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { onSendSingle(item) },
+                                enabled = !isBusy && !batchState.running && item.telefono.isNotBlank(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(if (isBusy) "Enviando…" else "Enviar + PDF", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenMessagesApp(item) },
+                                enabled = !isBusy && item.telefono.isNotBlank(),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.OpenInNew, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Mensajes", fontSize = 11.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { onAttachManual(item) },
+                                enabled = !isBusy && !batchState.running,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(Icons.Default.AttachFile, contentDescription = null)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Captura", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfigScreen(prefs: AppPreferences) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var serverUrl by remember { mutableStateOf(prefs.serverUrl) }
+    var apiKey by remember { mutableStateOf(prefs.apiKey) }
+    var pauseSec by remember { mutableIntStateOf(prefs.pauseSeconds) }
+    var selectedSubId by remember { mutableIntStateOf(prefs.selectedSubId) }
+    var useE164 by remember { mutableStateOf(prefs.useE164Prefix) }
+    val defaultOfficialSms = remember {
+        "Estimado(a),\nTienes una notificacion nueva en tu casilla electronica del PRONABEC para su recepcion (ingresa al INTRANET DEL BENEFICIARIO), enviado el 12/12/2026. Documento notificado (OFICIO No 5167-2026-MINEDU/VMGI-PRONABEC-DIAB)."
+    }
+    var pingStatus by remember { mutableStateOf<String?>(null) }
+    var testPhone by remember { mutableStateOf("") }
+    var testMessage by remember { mutableStateOf(defaultOfficialSms) }
+    var testSmsStatus by remember { mutableStateOf<String?>(null) }
+    var testingSms by remember { mutableStateOf(false) }
+    val sims: List<SimOption> = remember { SmsSenderHelper.listActiveSims(context) }
+
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Conexión con Backend NestJS", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+
+                    OutlinedTextField(
+                        value = serverUrl,
+                        onValueChange = { serverUrl = it },
+                        label = { Text("URL del Servidor") },
+                        placeholder = { Text("https://sgdtools.soporgram.com") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+
+                    OutlinedTextField(
+                        value = apiKey,
+                        onValueChange = { apiKey = it },
+                        label = { Text("API Key (APP_API_KEY de BACKEND/.env)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+
+                    Text("Pausa entre SMS en lote: $pauseSec segundos", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Slider(
+                        value = pauseSec.toFloat(),
+                        onValueChange = { pauseSec = it.toInt() },
+                        valueRange = 3f..15f,
+                        steps = 11,
+                    )
+
+                    Text("Chip SIM para envíos", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    sims.forEach { sim ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedSubId = sim.subscriptionId },
+                        ) {
+                            RadioButton(
+                                selected = selectedSubId == sim.subscriptionId,
+                                onClick = { selectedSubId = sim.subscriptionId },
+                            )
+                            Text(sim.label, fontSize = 13.sp)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Usar prefijo +51 (E.164)", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                if (useE164) "Enviará como +519XXXXXXXX" else "Enviará como 9XXXXXXXX (local)",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B),
+                            )
+                        }
+                        Switch(
+                            checked = useE164,
+                            onCheckedChange = {
+                                useE164 = it
+                                prefs.useE164Prefix = it
+                            },
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            prefs.serverUrl = serverUrl
+                            prefs.apiKey = apiKey
+                            prefs.pauseSeconds = pauseSec
+                            prefs.selectedSubId = selectedSubId
+                            prefs.useE164Prefix = useE164
+                            Toast.makeText(context, "Configuración guardada", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text("Guardar")
+                        }
+
+                        OutlinedButton(onClick = {
+                            prefs.serverUrl = serverUrl
+                            prefs.apiKey = apiKey
+                            scope.launch {
+                                pingStatus = "Probando conexión…"
+                                try {
+                                    val r = withContext(Dispatchers.IO) {
+                                        ApiClientFactory.create(serverUrl, apiKey).ping()
+                                    }
+                                    pingStatus = "Conectado OK: ${r.service} (${r.timestamp})"
+                                } catch (e: Exception) {
+                                    pingStatus = "Error de conexión: ${e.message}"
+                                }
+                            }
+                        }) {
+                            Text("Probar conexión")
+                        }
+                    }
+
+                    TextButton(onClick = {
+                        prefs.resetToBuildEnvDefaults()
+                        serverUrl = prefs.serverUrl
+                        apiKey = prefs.apiKey
+                        pauseSec = prefs.pauseSeconds
+                        Toast.makeText(context, "Restaurado desde .env del APK", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text("Restaurar valores de .env del APK", fontSize = 12.sp)
+                    }
+
+                    if (pingStatus != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(pingStatus!!, fontSize = 12.sp, color = Color(0xFF0369A1))
+                    }
+                }
+            }
+        }
+
+        // Tarjeta de Diagnóstico: Probar SMS con Dual-SIM, +51/9 dígitos y DELIVERED
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Probar Envío SMS (Diagnóstico Real)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(
+                        "Prueba hacia otro celular físico distinto a tu propia línea. Muestra subId real, SENT y reporte DELIVERED (TP-ST) de la operadora.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF64748B),
+                    )
+
+                    OutlinedTextField(
+                        value = testPhone,
+                        onValueChange = { testPhone = it },
+                        label = { Text("Celular destino (otro teléfono, 9 dígitos)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                    )
+
+                    val destPreview = SmsSenderHelper.formatDestination(testPhone, useE164)
+                    if (testPhone.isNotBlank()) {
+                        Text(
+                            text = if (destPreview.isNotBlank()) "Destino a enviar: $destPreview" else "Número inválido (debe tener 9 dígitos)",
+                            fontSize = 11.sp,
+                            color = if (destPreview.isNotBlank()) Color(0xFF15803D) else Color(0xFFB91C1C),
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = testMessage,
+                        onValueChange = { testMessage = it },
+                        label = { Text("Mensaje SMS a enviar (editable)") },
+                        placeholder = { Text("Escribe aquí el mensaje de prueba…") },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 4,
+                        maxLines = 8,
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${testMessage.length} caracteres",
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B),
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(
+                                onClick = { testMessage = defaultOfficialSms },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Oficial", fontSize = 11.sp)
+                            }
+                            TextButton(
+                                onClick = { testMessage = "Hola prueba 1" },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Hola", fontSize = 11.sp)
+                            }
+                            TextButton(
+                                onClick = { testMessage = "" },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text("Limpiar", fontSize = 11.sp)
+                            }
+                        }
+                    }
+
+                    Button(
+                        enabled = !testingSms && destPreview.isNotBlank() && testMessage.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            prefs.selectedSubId = selectedSubId
+                            prefs.useE164Prefix = useE164
+                            val simOpt = sims.firstOrNull { it.subscriptionId == selectedSubId }
+                            val simLabel = simOpt?.label ?: "SIM Predeterminada"
+                            val bodyToSend = testMessage.trim()
+                            scope.launch {
+                                testingSms = true
+                                testSmsStatus = "Enviando SMS a $destPreview y esperando DELIVERED…"
+                                val res = withContext(Dispatchers.IO) {
+                                    SmsSenderHelper.sendMultipartSms(
+                                        context = context,
+                                        phoneNumber = testPhone,
+                                        message = bodyToSend,
+                                        subscriptionId = selectedSubId,
+                                        simLabel = simLabel,
+                                        useE164 = useE164,
+                                        waitForDeliveryMs = 10_000L,
+                                    )
+                                }
+                                testSmsStatus = if (res.ok) {
+                                    "SENT OK | Destino: ${res.formattedPhone} | subId=${res.effectiveSubId} | Seg: ${res.partsCount}\nDELIVERED: ${res.deliveryDetail}"
+                                } else {
+                                    "ERROR SENT -> ${res.error} | Destino: ${res.formattedPhone} | subId=${res.effectiveSubId}"
+                                }
+                                testingSms = false
+                            }
+                        },
+                    ) {
+                        Text(if (testingSms) "Enviando…" else "Enviar SMS de prueba", fontSize = 13.sp)
+                    }
+
+                    if (testSmsStatus != null) {
+                        Text(
+                            text = testSmsStatus!!,
+                            fontSize = 12.sp,
+                            color = if (testSmsStatus!!.startsWith("SENT OK")) Color(0xFF15803D) else Color(0xFFB91C1C),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusChip(text: String, bg: Color, fg: Color) {
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+        )
+    }
+}
