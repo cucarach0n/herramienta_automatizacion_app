@@ -218,31 +218,37 @@ object SmsSenderHelper {
             }
         }
 
+        val requestDelivery = waitForDeliveryMs > 0L
+
         ContextCompat.registerReceiver(
             context,
             sentReceiver,
             IntentFilter(actionSent),
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        ContextCompat.registerReceiver(
-            context,
-            deliveredReceiver,
-            IntentFilter(actionDelivered),
-            ContextCompat.RECEIVER_NOT_EXPORTED,
-        )
+        if (requestDelivery) {
+            ContextCompat.registerReceiver(
+                context,
+                deliveredReceiver,
+                IntentFilter(actionDelivered),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
 
         return try {
             val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag
 
             val sentIntents = ArrayList<PendingIntent>(parts.size)
-            val deliveryIntents = ArrayList<PendingIntent>(parts.size)
+            val deliveryIntents = if (requestDelivery) ArrayList<PendingIntent>(parts.size) else null
             for (idx in parts.indices) {
                 val iSent = Intent(actionSent).setPackage(context.packageName)
                 sentIntents.add(PendingIntent.getBroadcast(context, idx, iSent, flags))
 
-                val iDel = Intent(actionDelivered).setPackage(context.packageName)
-                deliveryIntents.add(PendingIntent.getBroadcast(context, 1000 + idx, iDel, flags))
+                if (deliveryIntents != null) {
+                    val iDel = Intent(actionDelivered).setPackage(context.packageName)
+                    deliveryIntents.add(PendingIntent.getBroadcast(context, 1000 + idx, iDel, flags))
+                }
             }
 
             if (parts.size == 1) {
@@ -251,7 +257,7 @@ object SmsSenderHelper {
                     null,
                     parts[0],
                     sentIntents[0],
-                    deliveryIntents[0],
+                    deliveryIntents?.get(0),
                 )
             } else {
                 smsManager.sendMultipartTextMessage(
@@ -285,8 +291,8 @@ object SmsSenderHelper {
                 )
             }
 
-            // Esperar reporte DELIVERED (GSM Status Report) si la operadora lo envía
-            val deliveryOutcome = if (waitForDeliveryMs > 0) {
+            // Esperar reporte DELIVERED (GSM Status Report) solo si fue solicitado
+            val deliveryOutcome = if (requestDelivery) {
                 withTimeoutOrNull(waitForDeliveryMs) { deliveredDeferred.await() }
             } else {
                 null
@@ -301,7 +307,11 @@ object SmsSenderHelper {
                 delivered = deliveryOutcome?.first == true,
                 effectiveSubId = effectiveSubId,
                 sentErrorCode = sentOutcome.third,
-                deliveryDetail = deliveryOutcome?.second ?: "Sin reporte DELIVERED en ${waitForDeliveryMs / 1000}s (enviado a red)",
+                deliveryDetail = if (!requestDelivery) {
+                    "Enviado a red (SENT OK)"
+                } else {
+                    deliveryOutcome?.second ?: "Sin reporte DELIVERED en ${waitForDeliveryMs / 1000}s (enviado a red)"
+                },
             )
         } catch (se: SecurityException) {
             SmsSendResult(false, simLabel, "Permiso SEND_SMS denegado: ${se.message}", destination, parts.size, effectiveSubId = effectiveSubId)
@@ -312,9 +322,11 @@ object SmsSenderHelper {
                 context.unregisterReceiver(sentReceiver)
             } catch (_: Exception) {
             }
-            try {
-                context.unregisterReceiver(deliveredReceiver)
-            } catch (_: Exception) {
+            if (requestDelivery) {
+                try {
+                    context.unregisterReceiver(deliveredReceiver)
+                } catch (_: Exception) {
+                }
             }
         }
     }

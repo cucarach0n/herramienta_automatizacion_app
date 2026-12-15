@@ -118,7 +118,7 @@ class SmsBatchService : Service() {
                     subscriptionId = prefs.selectedSubId,
                     simLabel = simLabel,
                     useE164 = prefs.useE164Prefix,
-                    waitForDeliveryMs = 8_000L,
+                    waitForDeliveryMs = 0L,
                 )
 
                 if (sendRes.ok) {

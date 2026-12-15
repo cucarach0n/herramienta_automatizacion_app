@@ -392,7 +392,7 @@ fun PronabecSmsApp() {
                                             subscriptionId = prefs.selectedSubId,
                                             simLabel = simLabel,
                                             useE164 = prefs.useE164Prefix,
-                                            waitForDeliveryMs = 8_000L,
+                                            waitForDeliveryMs = 0L,
                                         )
                                     }
                                     if (res.ok) {
@@ -791,8 +791,8 @@ private fun ConfigScreen(prefs: AppPreferences) {
                     Slider(
                         value = pauseSec.toFloat(),
                         onValueChange = { pauseSec = it.toInt() },
-                        valueRange = 3f..15f,
-                        steps = 11,
+                        valueRange = 2f..15f,
+                        steps = 12,
                     )
 
                     Text("Chip SIM para envíos", fontSize = 13.sp, fontWeight = FontWeight.Medium)

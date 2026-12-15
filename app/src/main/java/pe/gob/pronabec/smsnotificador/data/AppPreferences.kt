@@ -15,8 +15,8 @@ class AppPreferences(context: Context) {
         set(value) = prefs.edit().putString(KEY_API_KEY, value.trim()).apply()
 
     var pauseSeconds: Int
-        get() = prefs.getInt(KEY_PAUSE_SECONDS, BuildConfig.SMS_PAUSE_SECONDS).coerceIn(3, 20)
-        set(value) = prefs.edit().putInt(KEY_PAUSE_SECONDS, value.coerceIn(3, 20)).apply()
+        get() = prefs.getInt(KEY_PAUSE_SECONDS, BuildConfig.SMS_PAUSE_SECONDS).coerceIn(2, 20)
+        set(value) = prefs.edit().putInt(KEY_PAUSE_SECONDS, value.coerceIn(2, 20)).apply()
 
     var selectedSubId: Int
         get() = prefs.getInt(KEY_SUB_ID, -1)
