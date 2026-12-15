@@ -32,6 +32,9 @@ interface SmsApiService {
     @POST("api/auth/mobile/login")
     suspend fun mobileLogin(@Body body: MobileLoginRequest): MobileAuthResponse
 
+    @POST("api/auth/mobile/qr-login")
+    suspend fun mobileQrLogin(@Body body: MobileQrLoginRequest): MobileAuthResponse
+
     @POST("api/auth/mobile/refresh")
     suspend fun mobileRefresh(@Body body: MobileRefreshRequest): MobileAuthResponse
 
@@ -120,6 +123,7 @@ object ApiClientFactory {
                 val req = chain.request()
                 val path = req.url.encodedPath
                 val skipAuth = path.endsWith("/api/auth/mobile/login") ||
+                    path.endsWith("/api/auth/mobile/qr-login") ||
                     path.endsWith("/api/auth/mobile/refresh") ||
                     path.endsWith("/api/sms/app/ping")
 
@@ -152,6 +156,7 @@ object ApiClientFactory {
                 override fun authenticate(route: Route?, response: Response): Request? {
                     val reqPath = response.request.url.encodedPath
                     if (reqPath.contains("/api/auth/mobile/login") ||
+                        reqPath.contains("/api/auth/mobile/qr-login") ||
                         reqPath.contains("/api/auth/mobile/refresh") ||
                         reqPath.contains("/api/auth/mobile/logout")
                     ) {

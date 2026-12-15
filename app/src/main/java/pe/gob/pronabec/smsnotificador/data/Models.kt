@@ -21,6 +21,18 @@ data class MobileLoginRequest(
     val deviceName: String? = null,
 )
 
+data class MobileQrLoginRequest(
+    val code: String,
+    val deviceName: String? = null,
+)
+
+data class QrLoginPayload(
+    val v: Int = 1,
+    val app: String = "",
+    val serverUrl: String = "",
+    val code: String = "",
+)
+
 data class MobileRefreshRequest(
     val refreshToken: String,
     val deviceName: String? = null,

@@ -22,9 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -56,6 +58,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.google.gson.Gson
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -63,7 +69,9 @@ import pe.gob.pronabec.smsnotificador.data.ApiClientFactory
 import pe.gob.pronabec.smsnotificador.data.AppPreferences
 import pe.gob.pronabec.smsnotificador.data.AuthStorage
 import pe.gob.pronabec.smsnotificador.data.MobileLoginRequest
+import pe.gob.pronabec.smsnotificador.data.MobileQrLoginRequest
 import pe.gob.pronabec.smsnotificador.data.MobileUser
+import pe.gob.pronabec.smsnotificador.data.QrLoginPayload
 
 @Composable
 fun LoginScreen(
@@ -74,16 +82,96 @@ fun LoginScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val gson = remember { Gson() }
 
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    var qrLoading by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf(initialNotice) }
 
     var showServerConfig by remember { mutableStateOf(false) }
     var serverUrl by remember { mutableStateOf(prefs.serverUrl) }
     var pingStatus by remember { mutableStateOf<String?>(null) }
+
+    var pendingQrServerConfirm by remember { mutableStateOf<QrLoginPayload?>(null) }
+
+    fun redeemQrCode(code: String, targetServerUrl: String) {
+        val cleanUrl = targetServerUrl.trim().trimEnd('/')
+        if (cleanUrl.isNotEmpty()) {
+            prefs.serverUrl = cleanUrl
+            serverUrl = cleanUrl
+            ApiClientFactory.invalidateCache()
+        }
+        scope.launch {
+            qrLoading = true
+            errorMsg = null
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    ApiClientFactory.get(context, prefs.serverUrl).mobileQrLogin(
+                        MobileQrLoginRequest(
+                            code = code,
+                            deviceName = ApiClientFactory.currentDeviceName(),
+                        ),
+                    )
+                }
+                authStorage.saveSession(res.accessToken, res.refreshToken, res.user)
+                onLoginSuccess(res.user)
+            } catch (e: Exception) {
+                errorMsg = ApiClientFactory.extractErrorMessage(
+                    e,
+                    "No se pudo validar el código QR. Genera uno nuevo en la web e intenta otra vez.",
+                )
+            } finally {
+                qrLoading = false
+            }
+        }
+    }
+
+    fun startQrScan() {
+        errorMsg = null
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+
+        val scanner = GmsBarcodeScanning.getClient(context, options)
+        scanner.startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue?.trim().orEmpty()
+                if (raw.isEmpty()) {
+                    errorMsg = "El código QR escaneado está vacío."
+                    return@addOnSuccessListener
+                }
+                val parsed = try {
+                    gson.fromJson(raw, QrLoginPayload::class.java)
+                } catch (_: Exception) {
+                    null
+                }
+                if (parsed == null || parsed.app != "SGDTOOLS_APP" || parsed.code.isBlank()) {
+                    errorMsg = "Este código QR no pertenece a SGDTOOLS APP."
+                    return@addOnSuccessListener
+                }
+
+                val qrUrl = parsed.serverUrl.trim().trimEnd('/')
+                val currentUrl = serverUrl.trim().trimEnd('/')
+                val isQrLocalhost = qrUrl.contains("localhost", ignoreCase = true) ||
+                    qrUrl.contains("127.0.0.1")
+
+                val validExternalQrUrl = qrUrl.startsWith("https://", ignoreCase = true) ||
+                    qrUrl.startsWith("http://", ignoreCase = true)
+
+                if (validExternalQrUrl && !isQrLocalhost && !qrUrl.equals(currentUrl, ignoreCase = true)) {
+                    pendingQrServerConfirm = parsed.copy(serverUrl = qrUrl)
+                } else {
+                    redeemQrCode(parsed.code, currentUrl)
+                }
+            }
+            .addOnFailureListener { e ->
+                errorMsg = "No se pudo abrir el escáner QR de Google: ${e.message ?: "verifica Google Play Services"}."
+            }
+    }
 
     fun submitLogin() {
         val u = username.trim()
@@ -120,6 +208,8 @@ fun LoginScreen(
             }
         }
     }
+
+    val anyLoading = loading || qrLoading
 
     Box(
         modifier = Modifier
@@ -207,7 +297,7 @@ fun LoginScreen(
                         leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        enabled = !loading,
+                        enabled = !anyLoading,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Next,
@@ -234,7 +324,7 @@ fun LoginScreen(
                         },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        enabled = !loading,
+                        enabled = !anyLoading,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
                             imeAction = ImeAction.Done,
@@ -244,7 +334,7 @@ fun LoginScreen(
 
                     Button(
                         onClick = { submitLogin() },
-                        enabled = !loading && username.isNotBlank() && password.isNotEmpty(),
+                        enabled = !anyLoading && username.isNotBlank() && password.isNotEmpty(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
@@ -260,6 +350,41 @@ fun LoginScreen(
                             Text("Ingresando…")
                         } else {
                             Text("Iniciar Sesión", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    // Divisor + Acceso rápido por código QR
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFE2E8F0))
+                        Text(
+                            text = "  o acceso rápido  ",
+                            fontSize = 11.sp,
+                            color = Color(0xFF94A3B8),
+                        )
+                        HorizontalDivider(modifier = Modifier.weight(1f), color = Color(0xFFE2E8F0))
+                    }
+
+                    OutlinedButton(
+                        onClick = { startQrScan() },
+                        enabled = !anyLoading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                    ) {
+                        if (qrLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Validando código QR…")
+                        } else {
+                            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text("Ingresar con código QR", fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -343,5 +468,46 @@ fun LoginScreen(
                 }
             }
         }
+    }
+
+    // Diálogo de confirmación si el QR apunta a un servidor diferente al configurado actualmente
+    val pending = pendingQrServerConfirm
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { pendingQrServerConfirm = null },
+            title = { Text("Confirmar servidor del QR", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "El código QR escaneado indica un servidor distinto al configurado actualmente:",
+                        fontSize = 12.sp,
+                    )
+                    Text(
+                        text = pending.serverUrl,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Color(0xFF0369A1),
+                    )
+                    Text(
+                        "¿Deseas conectarte a ese servidor e iniciar sesión?",
+                        fontSize = 12.sp,
+                        color = Color(0xFF475569),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    pendingQrServerConfirm = null
+                    redeemQrCode(pending.code, pending.serverUrl)
+                }) {
+                    Text("Sí, conectar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingQrServerConfirm = null }) {
+                    Text("Cancelar")
+                }
+            },
+        )
     }
 }

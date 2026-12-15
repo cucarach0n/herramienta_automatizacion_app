@@ -41,8 +41,8 @@ android {
         applicationId = "pe.gob.pronabec.smsnotificador"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.1.0"
 
         buildConfigField("String", "BACKEND_URL", "\"${escapeBuildConfigString(envBackendUrl)}\"")
         buildConfigField("int", "SMS_PAUSE_SECONDS", envPauseSeconds.toString())
@@ -91,4 +91,5 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 }
