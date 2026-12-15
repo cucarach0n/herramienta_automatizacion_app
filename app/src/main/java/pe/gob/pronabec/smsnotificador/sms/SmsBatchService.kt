@@ -23,6 +23,7 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import pe.gob.pronabec.smsnotificador.data.ApiClientFactory
 import pe.gob.pronabec.smsnotificador.data.AppPreferences
+import pe.gob.pronabec.smsnotificador.data.AuthEvents
 import pe.gob.pronabec.smsnotificador.data.UpdateStatusRequest
 import pe.gob.pronabec.smsnotificador.pdf.SmsEvidencePdfGenerator
 import java.util.Date
@@ -49,6 +50,11 @@ class SmsBatchService : Service() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        serviceScope.launch {
+            AuthEvents.sessionExpired.collect {
+                stopRequested = true
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -77,7 +83,7 @@ class SmsBatchService : Service() {
 
     private suspend fun runBatch(excelId: String) {
         val prefs = AppPreferences(applicationContext)
-        val api = ApiClientFactory.create(prefs.serverUrl, prefs.apiKey)
+        val api = ApiClientFactory.get(applicationContext)
         val simOpt = SmsSenderHelper.listActiveSims(applicationContext)
             .firstOrNull { it.subscriptionId == prefs.selectedSubId }
         val simLabel = simOpt?.carrierName ?: "SIM Principal"
@@ -155,7 +161,7 @@ class SmsBatchService : Service() {
                                 UpdateStatusRequest(
                                     estado = "ERROR",
                                     simInfo = simLabel,
-                                    errorDetalle = "SMS enviado pero falló subida PDF: ${e.message}",
+                                    errorDetalle = "SMS enviado pero falló subida PDF: ${ApiClientFactory.extractErrorMessage(e)}",
                                 ),
                             )
                         } catch (_: Exception) {
@@ -189,11 +195,13 @@ class SmsBatchService : Service() {
                 }
             }
         } catch (e: Exception) {
-            _progress.value = _progress.value.copy(currentLabel = "Error: ${e.message}")
+            _progress.value = _progress.value.copy(
+                currentLabel = "Error: ${ApiClientFactory.extractErrorMessage(e)}",
+            )
         } finally {
             _progress.value = _progress.value.copy(
                 running = false,
-                currentLabel = if (stopRequested) "Envío detenido por el usuario" else "Lote finalizado",
+                currentLabel = if (stopRequested) "Envío detenido" else "Lote finalizado",
             )
         }
     }
@@ -202,7 +210,7 @@ class SmsBatchService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Envío de SMS PRONABEC",
+                "Envío de SMS — SGDTOOLS APP",
                 NotificationManager.IMPORTANCE_LOW,
             )
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -212,7 +220,7 @@ class SmsBatchService : Service() {
 
     private fun buildNotification(text: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("PRONABEC SMS Notificador")
+            .setContentTitle("SGDTOOLS APP")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.ic_dialog_email)
             .setOngoing(true)

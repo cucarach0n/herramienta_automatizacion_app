@@ -1,0 +1,347 @@
+package pe.gob.pronabec.smsnotificador.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import pe.gob.pronabec.smsnotificador.data.ApiClientFactory
+import pe.gob.pronabec.smsnotificador.data.AppPreferences
+import pe.gob.pronabec.smsnotificador.data.AuthStorage
+import pe.gob.pronabec.smsnotificador.data.MobileLoginRequest
+import pe.gob.pronabec.smsnotificador.data.MobileUser
+
+@Composable
+fun LoginScreen(
+    prefs: AppPreferences,
+    authStorage: AuthStorage,
+    initialNotice: String? = null,
+    onLoginSuccess: (MobileUser) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var showPassword by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf(initialNotice) }
+
+    var showServerConfig by remember { mutableStateOf(false) }
+    var serverUrl by remember { mutableStateOf(prefs.serverUrl) }
+    var pingStatus by remember { mutableStateOf<String?>(null) }
+
+    fun submitLogin() {
+        val u = username.trim()
+        val p = password
+        if (u.isEmpty() || p.isEmpty()) {
+            errorMsg = "Ingresa tu usuario (username) y contraseña."
+            return
+        }
+        prefs.serverUrl = serverUrl.trim().trimEnd('/')
+        ApiClientFactory.invalidateCache()
+
+        scope.launch {
+            loading = true
+            errorMsg = null
+            try {
+                val res = withContext(Dispatchers.IO) {
+                    ApiClientFactory.get(context, prefs.serverUrl).mobileLogin(
+                        MobileLoginRequest(
+                            username = u,
+                            password = p,
+                            deviceName = ApiClientFactory.currentDeviceName(),
+                        ),
+                    )
+                }
+                authStorage.saveSession(res.accessToken, res.refreshToken, res.user)
+                onLoginSuccess(res.user)
+            } catch (e: Exception) {
+                errorMsg = ApiClientFactory.extractErrorMessage(
+                    e,
+                    "No se pudo iniciar sesión. Verifica tu conexión y credenciales.",
+                )
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF020617), Color(0xFF0F172A), Color(0xFF1E3A5F)),
+                ),
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+            ) {
+                // Cabecera institucional
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF0F172A))
+                        .padding(horizontal = 24.dp, vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .background(Color(0x3338BDF8), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Sms,
+                            contentDescription = null,
+                            tint = Color(0xFF7DD3FC),
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "SGDTOOLS APP",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                    )
+                    Text(
+                        text = "Envío SMS y Evidencia PDF · Acceso autorizado",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                // Formulario
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (!errorMsg.isNullOrBlank()) {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF2F2)),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Text(
+                                text = errorMsg ?: "",
+                                color = Color(0xFFB91C1C),
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("Usuario (username)") },
+                        placeholder = { Text("Ej. admin o jperez") },
+                        leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !loading,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Text,
+                            imeAction = ImeAction.Next,
+                        ),
+                    )
+
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("Contraseña") },
+                        leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
+                        trailingIcon = {
+                            IconButton(onClick = { showPassword = !showPassword }) {
+                                Icon(
+                                    imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showPassword) "Ocultar" else "Mostrar",
+                                )
+                            }
+                        },
+                        visualTransformation = if (showPassword) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        enabled = !loading,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { submitLogin() }),
+                    )
+
+                    Button(
+                        onClick = { submitLogin() },
+                        enabled = !loading && username.isNotBlank() && password.isNotEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A)),
+                    ) {
+                        if (loading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Ingresando…")
+                        } else {
+                            Text("Iniciar Sesión", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    HorizontalDivider(color = Color(0xFFE2E8F0))
+
+                    Text(
+                        text = "¿Olvidaste tu contraseña o necesitas una cuenta? Solicita el restablecimiento o creación al Administrador del sistema.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF64748B),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+
+                    // Configuración opcional de servidor antes del login
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        TextButton(onClick = { showServerConfig = !showServerConfig }) {
+                            Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (showServerConfig) "Ocultar servidor" else "Configurar servidor",
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showServerConfig) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = serverUrl,
+                                onValueChange = { serverUrl = it },
+                                label = { Text("URL del Servidor") },
+                                placeholder = { Text("https://sgdtools.soporgram.com") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = {
+                                        prefs.serverUrl = serverUrl.trim().trimEnd('/')
+                                        ApiClientFactory.invalidateCache()
+                                        scope.launch {
+                                            pingStatus = "Probando conexión…"
+                                            try {
+                                                val r = withContext(Dispatchers.IO) {
+                                                    ApiClientFactory.get(context, prefs.serverUrl).ping()
+                                                }
+                                                pingStatus = "Conectado OK: ${r.service}"
+                                            } catch (e: Exception) {
+                                                pingStatus = "Sin conexión: ${ApiClientFactory.extractErrorMessage(e)}"
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Text("Probar conexión", fontSize = 12.sp)
+                                }
+                                TextButton(onClick = {
+                                    prefs.resetToBuildEnvDefaults()
+                                    serverUrl = prefs.serverUrl
+                                    ApiClientFactory.invalidateCache()
+                                    pingStatus = "Restaurado a ${prefs.serverUrl}"
+                                }) {
+                                    Text("Restaurar", fontSize = 12.sp)
+                                }
+                            }
+                            if (!pingStatus.isNullOrBlank()) {
+                                Text(
+                                    text = pingStatus ?: "",
+                                    fontSize = 11.sp,
+                                    color = if (pingStatus?.startsWith("Conectado OK") == true) {
+                                        Color(0xFF15803D)
+                                    } else {
+                                        Color(0xFF0369A1)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

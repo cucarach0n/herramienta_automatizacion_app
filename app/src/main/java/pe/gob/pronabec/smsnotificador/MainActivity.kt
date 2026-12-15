@@ -23,26 +23,34 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +96,11 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import pe.gob.pronabec.smsnotificador.data.ApiClientFactory
 import pe.gob.pronabec.smsnotificador.data.AppPreferences
+import pe.gob.pronabec.smsnotificador.data.AuthEvents
+import pe.gob.pronabec.smsnotificador.data.AuthStorage
+import pe.gob.pronabec.smsnotificador.data.MobileLogoutRequest
+import pe.gob.pronabec.smsnotificador.data.MobileUser
+import pe.gob.pronabec.smsnotificador.data.OperatorItem
 import pe.gob.pronabec.smsnotificador.data.SimOption
 import pe.gob.pronabec.smsnotificador.data.SmsLot
 import pe.gob.pronabec.smsnotificador.data.SmsQueueItem
@@ -96,6 +109,8 @@ import pe.gob.pronabec.smsnotificador.data.UpdateStatusRequest
 import pe.gob.pronabec.smsnotificador.pdf.SmsEvidencePdfGenerator
 import pe.gob.pronabec.smsnotificador.sms.SmsBatchService
 import pe.gob.pronabec.smsnotificador.sms.SmsSenderHelper
+import pe.gob.pronabec.smsnotificador.ui.ChangePasswordScreen
+import pe.gob.pronabec.smsnotificador.ui.LoginScreen
 import java.util.Date
 
 class MainActivity : ComponentActivity() {
@@ -103,20 +118,121 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                PronabecSmsApp()
+                SgdToolsAppRoot()
             }
+        }
+    }
+}
+
+@Composable
+fun SgdToolsAppRoot() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val prefs = remember { AppPreferences(context) }
+    val authStorage = remember { AuthStorage(context) }
+
+    var currentUser by remember {
+        mutableStateOf(if (authStorage.hasSession()) authStorage.getSavedUser() else null)
+    }
+    var loginNotice by remember { mutableStateOf<String?>(null) }
+    var showVoluntaryChangePwd by remember { mutableStateOf(false) }
+
+    fun stopBatchIfRunning() {
+        val i = Intent(context, SmsBatchService::class.java).apply {
+            action = SmsBatchService.ACTION_STOP
+        }
+        context.startService(i)
+    }
+
+    fun performLogout(notice: String? = null, notifyServer: Boolean = true) {
+        stopBatchIfRunning()
+        val refreshToken = authStorage.getRefreshToken()
+        if (notifyServer && !refreshToken.isNullOrBlank()) {
+            scope.launch(Dispatchers.IO) {
+                try {
+                    ApiClientFactory.get(context).mobileLogout(MobileLogoutRequest(refreshToken))
+                } catch (_: Exception) {
+                }
+            }
+        }
+        authStorage.clearSession()
+        showVoluntaryChangePwd = false
+        loginNotice = notice
+        currentUser = null
+    }
+
+    LaunchedEffect(Unit) {
+        AuthEvents.sessionExpired.collect { reason ->
+            performLogout(notice = reason, notifyServer = false)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        AuthEvents.passwordChangeRequired.collect {
+            currentUser = currentUser?.copy(mustChangePassword = true)
+        }
+    }
+
+    val activeUser = currentUser
+    when {
+        activeUser == null -> {
+            LoginScreen(
+                prefs = prefs,
+                authStorage = authStorage,
+                initialNotice = loginNotice,
+                onLoginSuccess = { loggedUser ->
+                    loginNotice = null
+                    showVoluntaryChangePwd = false
+                    currentUser = loggedUser
+                },
+            )
+        }
+
+        activeUser.mustChangePassword || showVoluntaryChangePwd -> {
+            ChangePasswordScreen(
+                user = activeUser,
+                mandatory = activeUser.mustChangePassword,
+                authStorage = authStorage,
+                onPasswordChanged = { updatedUser ->
+                    showVoluntaryChangePwd = false
+                    currentUser = updatedUser
+                    Toast.makeText(context, "Contraseña actualizada correctamente", Toast.LENGTH_SHORT).show()
+                },
+                onCancelOrLogout = {
+                    if (activeUser.mustChangePassword) {
+                        performLogout(notice = null, notifyServer = true)
+                    } else {
+                        showVoluntaryChangePwd = false
+                    }
+                },
+            )
+        }
+
+        else -> {
+            SgdToolsMainApp(
+                user = activeUser,
+                prefs = prefs,
+                onOpenChangePassword = { showVoluntaryChangePwd = true },
+                onLogout = { performLogout(notice = null, notifyServer = true) },
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PronabecSmsApp() {
+fun SgdToolsMainApp(
+    user: MobileUser,
+    prefs: AppPreferences,
+    onOpenChangePassword: () -> Unit,
+    onLogout: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val prefs = remember { AppPreferences(context) }
 
     var activeTab by remember { mutableIntStateOf(0) }
+    var operators by remember { mutableStateOf<List<OperatorItem>>(emptyList()) }
+    var selectedOperatorId by remember(user.id) { mutableStateOf(user.id) }
     var lots by remember { mutableStateOf<List<SmsLot>>(emptyList()) }
     var selectedLot by remember { mutableStateOf<SmsLot?>(null) }
     var items by remember { mutableStateOf<List<SmsQueueItem>>(emptyList()) }
@@ -142,27 +258,48 @@ fun PronabecSmsApp() {
 
     var hasSmsPermission by remember {
         mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED,
         )
     }
 
     val permLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
+        ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         hasSmsPermission = grants[Manifest.permission.SEND_SMS] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
     }
 
-    fun getApi() = ApiClientFactory.create(prefs.serverUrl, prefs.apiKey)
+    fun getApi() = ApiClientFactory.get(context)
 
-    fun loadLots() {
+    fun loadOperatorsAndLots(targetOperatorId: String = selectedOperatorId) {
         scope.launch {
             loading = true
             errorBanner = null
             try {
-                lots = withContext(Dispatchers.IO) { getApi().listLots() }
+                val ops = withContext(Dispatchers.IO) { getApi().listOperators() }
+                operators = ops
+                val fetchedLots = withContext(Dispatchers.IO) {
+                    getApi().listLots(userId = targetOperatorId)
+                }
+                lots = fetchedLots
             } catch (e: Exception) {
-                errorBanner = "Error conectando al servidor: ${e.message}"
+                errorBanner = "Error conectando al servidor: ${ApiClientFactory.extractErrorMessage(e)}"
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    fun loadLotsOnly(targetOperatorId: String = selectedOperatorId) {
+        scope.launch {
+            loading = true
+            errorBanner = null
+            try {
+                lots = withContext(Dispatchers.IO) {
+                    getApi().listLots(userId = targetOperatorId)
+                }
+            } catch (e: Exception) {
+                errorBanner = "Error cargando lotes: ${ApiClientFactory.extractErrorMessage(e)}"
             } finally {
                 loading = false
             }
@@ -176,7 +313,7 @@ fun PronabecSmsApp() {
             try {
                 items = withContext(Dispatchers.IO) { getApi().listItems(lot.excelId) }
             } catch (e: Exception) {
-                errorBanner = "Error cargando cola SMS: ${e.message}"
+                errorBanner = "Error cargando cola SMS: ${ApiClientFactory.extractErrorMessage(e)}"
             } finally {
                 loading = false
             }
@@ -184,7 +321,7 @@ fun PronabecSmsApp() {
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
+        ActivityResultContracts.GetContent(),
     ) { uri: Uri? ->
         val target = manualCaptureItem
         manualCaptureItem = null
@@ -217,7 +354,11 @@ fun PronabecSmsApp() {
                         pdfFile.delete()
                     }
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Error subiendo captura: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        context,
+                        "Error subiendo captura: ${ApiClientFactory.extractErrorMessage(e)}",
+                        Toast.LENGTH_LONG,
+                    ).show()
                 } finally {
                     busyItemId = null
                 }
@@ -225,14 +366,16 @@ fun PronabecSmsApp() {
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(user.id) {
         if (!hasSmsPermission) {
             permLauncher.launch(requiredPermissions)
         }
-        loadLots()
+        selectedOperatorId = user.id
+        selectedLot = null
+        items = emptyList()
+        loadOperatorsAndLots(user.id)
     }
 
-    // Refrescar cola automáticamente cuando termina o avanza el servicio masivo
     LaunchedEffect(batchState.processed, batchState.running) {
         if (selectedLot != null && batchState.excelId == selectedLot?.excelId) {
             loadItemsForLot(selectedLot!!)
@@ -244,9 +387,9 @@ fun PronabecSmsApp() {
             TopAppBar(
                 title = {
                     Column {
-                        Text("PRONABEC SMS", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("SGDTOOLS APP", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Text(
-                            text = selectedLot?.nombreOriginal ?: "Envío SMS + Evidencia PDF Android 16",
+                            text = selectedLot?.nombreOriginal ?: "@${user.username} · ${user.nombreCompleto}",
                             fontSize = 11.sp,
                             color = Color(0xFFBAE6FD),
                             maxLines = 1,
@@ -262,7 +405,7 @@ fun PronabecSmsApp() {
                 actions = {
                     IconButton(onClick = {
                         if (activeTab == 1 && selectedLot != null) loadItemsForLot(selectedLot!!)
-                        else loadLots()
+                        else loadOperatorsAndLots(selectedOperatorId)
                     }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
                     }
@@ -273,7 +416,7 @@ fun PronabecSmsApp() {
             NavigationBar {
                 NavigationBarItem(
                     selected = activeTab == 0,
-                    onClick = { activeTab = 0; loadLots() },
+                    onClick = { activeTab = 0; loadLotsOnly(selectedOperatorId) },
                     icon = { Icon(Icons.Default.Folder, contentDescription = "Lotes") },
                     label = { Text("Lotes") },
                 )
@@ -342,14 +485,24 @@ fun PronabecSmsApp() {
 
                 when (activeTab) {
                     0 -> LotsScreen(
+                        currentUser = user,
+                        operators = operators,
+                        selectedOperatorId = selectedOperatorId,
                         lots = lots,
                         loading = loading,
+                        onChangeOperator = { newOpId ->
+                            selectedOperatorId = newOpId
+                            selectedLot = null
+                            items = emptyList()
+                            loadLotsOnly(newOpId)
+                        },
                         onSelectLot = { lot ->
                             selectedLot = lot
                             activeTab = 1
                             loadItemsForLot(lot)
                         },
                     )
+
                     1 -> QueueScreen(
                         lot = selectedLot,
                         items = items,
@@ -357,6 +510,10 @@ fun PronabecSmsApp() {
                         busyItemId = busyItemId,
                         batchState = batchState,
                         onStartBatch = { lot ->
+                            if (!lot.canExecute) {
+                                Toast.makeText(context, "Modo solo lectura: no puedes enviar SMS en lotes de otro operador.", Toast.LENGTH_SHORT).show()
+                                return@QueueScreen
+                            }
                             if (!hasSmsPermission) {
                                 permLauncher.launch(requiredPermissions)
                                 return@QueueScreen
@@ -374,6 +531,11 @@ fun PronabecSmsApp() {
                             context.startService(i)
                         },
                         onSendSingle = { item ->
+                            val lot = selectedLot
+                            if (lot == null || !lot.canExecute) {
+                                Toast.makeText(context, "Modo solo lectura: lote de otro operador.", Toast.LENGTH_SHORT).show()
+                                return@QueueScreen
+                            }
                             if (!hasSmsPermission) {
                                 permLauncher.launch(requiredPermissions)
                                 return@QueueScreen
@@ -442,21 +604,28 @@ fun PronabecSmsApp() {
                                     }
                                     selectedLot?.let { loadItemsForLot(it) }
                                 } catch (e: Exception) {
-                                    Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(
+                                        context,
+                                        "Error: ${ApiClientFactory.extractErrorMessage(e)}",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
                                 } finally {
                                     busyItemId = null
                                 }
                             }
                         },
                         onEditPhone = { item ->
+                            if (selectedLot?.canExecute != true) return@QueueScreen
                             editingItem = item
                             editingPhone = item.telefono.ifBlank { item.telefonosRaw }
                         },
                         onAttachManual = { item ->
+                            if (selectedLot?.canExecute != true) return@QueueScreen
                             manualCaptureItem = item
                             imagePickerLauncher.launch("image/*")
                         },
                         onOpenMessagesApp = { item ->
+                            if (selectedLot?.canExecute != true) return@QueueScreen
                             val e164 = SmsSenderHelper.formatToE164Peru(item.telefono)
                             if (e164.isBlank()) {
                                 Toast.makeText(context, "Celular inválido para abrir en Mensajes", Toast.LENGTH_SHORT).show()
@@ -472,13 +641,19 @@ fun PronabecSmsApp() {
                             }
                         },
                     )
-                    2 -> ConfigScreen(prefs = prefs)
+
+                    2 -> ConfigScreen(
+                        user = user,
+                        prefs = prefs,
+                        onOpenChangePassword = onOpenChangePassword,
+                        onLogout = onLogout,
+                    )
                 }
             }
         }
     }
 
-    // Diálogo para editar el celular de un becario
+    // Diálogo para editar el celular de un becario (solo disponible en lotes propios)
     if (editingItem != null) {
         AlertDialog(
             onDismissRequest = { editingItem = null },
@@ -509,7 +684,11 @@ fun PronabecSmsApp() {
                             Toast.makeText(context, "Celular actualizado", Toast.LENGTH_SHORT).show()
                             selectedLot?.let { loadItemsForLot(it) }
                         } catch (e: Exception) {
-                            Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_LONG).show()
+                            Toast.makeText(
+                                context,
+                                "Error: ${ApiClientFactory.extractErrorMessage(e)}",
+                                Toast.LENGTH_LONG,
+                            ).show()
                         }
                     }
                 }) { Text("Guardar") }
@@ -523,47 +702,198 @@ fun PronabecSmsApp() {
 
 @Composable
 private fun LotsScreen(
+    currentUser: MobileUser,
+    operators: List<OperatorItem>,
+    selectedOperatorId: String,
     lots: List<SmsLot>,
     loading: Boolean,
+    onChangeOperator: (String) -> Unit,
     onSelectLot: (SmsLot) -> Unit,
 ) {
-    if (loading && lots.isEmpty()) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
-    }
-    if (lots.isEmpty()) {
-        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-            Text(
-                "No hay lotes en cola SMS.\nDesde la web Vue 3 abre un Marco de Trabajo y presiona 'Enviar a Cola SMS'.",
-                color = Color(0xFF475569),
-                fontSize = 13.sp,
-            )
-        }
-        return
+    var menuExpanded by remember { mutableStateOf(false) }
+    val isOwn = selectedOperatorId == currentUser.id
+    val selectedOp = operators.firstOrNull { it.id == selectedOperatorId }
+    val selectedLabel = when {
+        isOwn -> "Mis lotes — ${currentUser.nombreCompleto} (@${currentUser.username})"
+        selectedOp != null -> "${selectedOp.nombreCompleto} (@${selectedOp.username})"
+        else -> "Operador #$selectedOperatorId"
     }
 
-    LazyColumn(
-        contentPadding = PaddingValues(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        items(lots, key = { it.excelId }) { lot ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelectLot(lot) },
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-            ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Lote #${lot.excelId}", fontSize = 11.sp, color = Color(0xFF64748B))
-                    Text(lot.nombreOriginal, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StatusChip("Pend: ${lot.pendientes}", Color(0xFFE0F2FE), Color(0xFF0369A1))
-                        StatusChip("Env: ${lot.enviados}", Color(0xFFDCFCE7), Color(0xFF15803D))
-                        if (lot.errores > 0) StatusChip("Err: ${lot.errores}", Color(0xFFFEE2E2), Color(0xFFB91C1C))
-                        if (lot.sinTelefono > 0) StatusChip("Sin Tel: ${lot.sinTelefono}", Color(0xFFFEF3C7), Color(0xFFB45309))
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Selector de Operador
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Default.Person,
+                            contentDescription = null,
+                            tint = Color(0xFF0F172A),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Operador", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
+                    }
+                    if (!isOwn) {
+                        StatusChip("Solo lectura", Color(0xFFFEF3C7), Color(0xFFB45309))
+                    } else {
+                        StatusChip("Mis lotes", Color(0xFFDCFCE7), Color(0xFF15803D))
+                    }
+                }
+
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    OutlinedButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = selectedLabel,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSize = 12.sp,
+                        )
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        modifier = Modifier.fillMaxWidth(0.9f),
+                    ) {
+                        val effectiveOps = if (operators.any { it.id == currentUser.id }) {
+                            operators
+                        } else {
+                            listOf(
+                                OperatorItem(
+                                    id = currentUser.id,
+                                    username = currentUser.username,
+                                    nombreCompleto = currentUser.nombreCompleto,
+                                    rol = currentUser.rol,
+                                    activo = true,
+                                    totalLotes = lots.size,
+                                ),
+                            ) + operators
+                        }
+
+                        effectiveOps.forEach { op ->
+                            val label = if (op.id == currentUser.id) {
+                                "Mis lotes — ${op.nombreCompleto} (@${op.username})"
+                            } else {
+                                "${op.nombreCompleto} (@${op.username}) [${op.totalLotes} lotes]"
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (op.id == selectedOperatorId) FontWeight.Bold else FontWeight.Normal,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    if (op.id != selectedOperatorId) {
+                                        onChangeOperator(op.id)
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                if (!isOwn) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Consulta en solo lectura. No podrás enviar SMS.",
+                            fontSize = 11.sp,
+                            color = Color(0xFFB45309),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = { onChangeOperator(currentUser.id) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        ) {
+                            Text("Mis lotes", fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (loading && lots.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            return
+        }
+
+        if (lots.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (isOwn) {
+                        "No tienes lotes en cola SMS.\nDesde la web abre uno de tus Marcos de Trabajo y presiona 'Enviar a Cola SMS'."
+                    } else {
+                        "Este operador no tiene lotes encolados en Fase 4 (SMS)."
+                    },
+                    color = Color(0xFF475569),
+                    fontSize = 13.sp,
+                )
+            }
+            return
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(lots, key = { it.excelId }) { lot ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectLot(lot) },
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Lote #${lot.excelId}", fontSize = 11.sp, color = Color(0xFF64748B))
+                            if (!lot.canExecute) {
+                                StatusChip("Solo lectura", Color(0xFFFEF3C7), Color(0xFFB45309))
+                            }
+                        }
+                        Text(lot.nombreOriginal, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        if (lot.owner != null) {
+                            Text(
+                                "Operador: ${lot.owner.nombreCompleto} (@${lot.owner.username})",
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B),
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            StatusChip("Pend: ${lot.pendientes}", Color(0xFFE0F2FE), Color(0xFF0369A1))
+                            StatusChip("Env: ${lot.enviados}", Color(0xFFDCFCE7), Color(0xFF15803D))
+                            if (lot.errores > 0) StatusChip("Err: ${lot.errores}", Color(0xFFFEE2E2), Color(0xFFB91C1C))
+                            if (lot.sinTelefono > 0) StatusChip("Sin Tel: ${lot.sinTelefono}", Color(0xFFFEF3C7), Color(0xFFB45309))
+                        }
                     }
                 }
             }
@@ -592,8 +922,38 @@ private fun QueueScreen(
         return
     }
 
+    val readOnly = !lot.canExecute
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Barra de acción masiva
+        // Banner de Solo Lectura cuando el lote es de otro operador
+        if (readOnly) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Default.Visibility,
+                        contentDescription = null,
+                        tint = Color(0xFFB45309),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Modo Solo Lectura · Lote de ${lot.owner?.nombreCompleto ?: "otro operador"}. Puedes consultar estados, pero no enviar SMS ni editar números.",
+                        color = Color(0xFF92400E),
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+        }
+
+        // Barra de resumen / acción masiva
         Card(
             colors = CardDefaults.cardColors(containerColor = Color.White),
             modifier = Modifier
@@ -607,32 +967,49 @@ private fun QueueScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val pendCount = items.count { it.estado == "PENDIENTE" && it.telefono.isNotBlank() }
+                    val sentCount = items.count { it.estado == "ENVIADO" || it.estado == "ENTREGADO" }
                     Column(Modifier.weight(1f)) {
-                        Text(lot.nombreOriginal, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("$pendCount pendiente(s) listos para envío", fontSize = 12.sp, color = Color(0xFF64748B))
+                        Text(
+                            lot.nombreOriginal,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            if (readOnly) {
+                                "$sentCount enviado(s) · $pendCount pendiente(s) (Solo lectura)"
+                            } else {
+                                "$pendCount pendiente(s) listos para envío"
+                            },
+                            fontSize = 12.sp,
+                            color = Color(0xFF64748B),
+                        )
                     }
-                    if (!batchState.running) {
-                        Button(
-                            onClick = { onStartBatch(lot) },
-                            enabled = pendCount > 0,
-                        ) {
-                            Icon(Icons.Default.Send, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Enviar Lote")
-                        }
-                    } else {
-                        Button(
-                            onClick = onStopBatch,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                        ) {
-                            Icon(Icons.Default.Stop, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Detener")
+                    if (!readOnly) {
+                        if (!batchState.running) {
+                            Button(
+                                onClick = { onStartBatch(lot) },
+                                enabled = pendCount > 0,
+                            ) {
+                                Icon(Icons.Default.Send, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Enviar Lote")
+                            }
+                        } else {
+                            Button(
+                                onClick = onStopBatch,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                            ) {
+                                Icon(Icons.Default.Stop, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Detener")
+                            }
                         }
                     }
                 }
 
-                if (batchState.running && batchState.total > 0) {
+                if (!readOnly && batchState.running && batchState.total > 0) {
                     LinearProgressIndicator(
                         progress = { batchState.processed.toFloat() / batchState.total.toFloat() },
                         modifier = Modifier.fillMaxWidth(),
@@ -698,40 +1075,52 @@ private fun QueueScreen(
                                 fontSize = 13.sp,
                                 color = if (item.telefono.isNotBlank()) Color(0xFF0F172A) else Color(0xFFB91C1C),
                             )
-                            IconButton(onClick = { onEditPhone(item) }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Editar celular", tint = Color(0xFF0284C7))
+                            if (!readOnly) {
+                                IconButton(onClick = { onEditPhone(item) }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Editar celular", tint = Color(0xFF0284C7))
+                                }
                             }
+                        }
+
+                        if (item.archivoEvidenciaPdf.isNotBlank()) {
+                            Text(
+                                text = "Evidencia PDF: ${item.archivoEvidenciaPdf}",
+                                fontSize = 11.sp,
+                                color = Color(0xFF15803D),
+                            )
                         }
 
                         if (!item.errorDetalle.isNullOrBlank()) {
                             Text(item.errorDetalle, fontSize = 11.sp, color = Color(0xFFB91C1C))
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { onSendSingle(item) },
-                                enabled = !isBusy && !batchState.running && item.telefono.isNotBlank(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Text(if (isBusy) "Enviando…" else "Enviar + PDF", fontSize = 11.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { onOpenMessagesApp(item) },
-                                enabled = !isBusy && item.telefono.isNotBlank(),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Default.OpenInNew, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Mensajes", fontSize = 11.sp)
-                            }
-                            OutlinedButton(
-                                onClick = { onAttachManual(item) },
-                                enabled = !isBusy && !batchState.running,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            ) {
-                                Icon(Icons.Default.AttachFile, contentDescription = null)
-                                Spacer(Modifier.width(4.dp))
-                                Text("Captura", fontSize = 11.sp)
+                        if (!readOnly) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { onSendSingle(item) },
+                                    enabled = !isBusy && !batchState.running && item.telefono.isNotBlank(),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text(if (isBusy) "Enviando…" else "Enviar + PDF", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenMessagesApp(item) },
+                                    enabled = !isBusy && item.telefono.isNotBlank(),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Default.OpenInNew, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Mensajes", fontSize = 11.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = { onAttachManual(item) },
+                                    enabled = !isBusy && !batchState.running,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Icon(Icons.Default.AttachFile, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Captura", fontSize = 11.sp)
+                                }
                             }
                         }
                     }
@@ -742,12 +1131,16 @@ private fun QueueScreen(
 }
 
 @Composable
-private fun ConfigScreen(prefs: AppPreferences) {
+private fun ConfigScreen(
+    user: MobileUser,
+    prefs: AppPreferences,
+    onOpenChangePassword: () -> Unit,
+    onLogout: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var serverUrl by remember { mutableStateOf(prefs.serverUrl) }
-    var apiKey by remember { mutableStateOf(prefs.apiKey) }
     var pauseSec by remember { mutableIntStateOf(prefs.pauseSeconds) }
     var selectedSubId by remember { mutableIntStateOf(prefs.selectedSubId) }
     var useE164 by remember { mutableStateOf(prefs.useE164Prefix) }
@@ -765,6 +1158,51 @@ private fun ConfigScreen(prefs: AppPreferences) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Tarjeta de Cuenta Activa
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Cuenta activa", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(user.nombreCompleto, fontSize = 13.sp, color = Color(0xFF0F172A))
+                            Text("@${user.username}", fontSize = 12.sp, color = Color(0xFF0369A1))
+                        }
+                        StatusChip(
+                            text = user.rol,
+                            bg = if (user.rol == "ADMIN") Color(0xFFE0F2FE) else Color(0xFFF1F5F9),
+                            fg = if (user.rol == "ADMIN") Color(0xFF0369A1) else Color(0xFF334155),
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = onOpenChangePassword,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cambiar clave", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = onLogout,
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                        ) {
+                            Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Cerrar sesión", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Conexión y parámetros SIM
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -775,14 +1213,6 @@ private fun ConfigScreen(prefs: AppPreferences) {
                         onValueChange = { serverUrl = it },
                         label = { Text("URL del Servidor") },
                         placeholder = { Text("https://sgdtools.soporgram.com") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                    )
-
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = { Text("API Key (APP_API_KEY de BACKEND/.env)") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                     )
@@ -836,10 +1266,10 @@ private fun ConfigScreen(prefs: AppPreferences) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = {
                             prefs.serverUrl = serverUrl
-                            prefs.apiKey = apiKey
                             prefs.pauseSeconds = pauseSec
                             prefs.selectedSubId = selectedSubId
                             prefs.useE164Prefix = useE164
+                            ApiClientFactory.invalidateCache()
                             Toast.makeText(context, "Configuración guardada", Toast.LENGTH_SHORT).show()
                         }) {
                             Text("Guardar")
@@ -847,16 +1277,16 @@ private fun ConfigScreen(prefs: AppPreferences) {
 
                         OutlinedButton(onClick = {
                             prefs.serverUrl = serverUrl
-                            prefs.apiKey = apiKey
+                            ApiClientFactory.invalidateCache()
                             scope.launch {
                                 pingStatus = "Probando conexión…"
                                 try {
                                     val r = withContext(Dispatchers.IO) {
-                                        ApiClientFactory.create(serverUrl, apiKey).ping()
+                                        ApiClientFactory.get(context, serverUrl).ping()
                                     }
                                     pingStatus = "Conectado OK: ${r.service} (${r.timestamp})"
                                 } catch (e: Exception) {
-                                    pingStatus = "Error de conexión: ${e.message}"
+                                    pingStatus = "Error de conexión: ${ApiClientFactory.extractErrorMessage(e)}"
                                 }
                             }
                         }) {
@@ -867,8 +1297,8 @@ private fun ConfigScreen(prefs: AppPreferences) {
                     TextButton(onClick = {
                         prefs.resetToBuildEnvDefaults()
                         serverUrl = prefs.serverUrl
-                        apiKey = prefs.apiKey
                         pauseSec = prefs.pauseSeconds
+                        ApiClientFactory.invalidateCache()
                         Toast.makeText(context, "Restaurado desde .env del APK", Toast.LENGTH_SHORT).show()
                     }) {
                         Text("Restaurar valores de .env del APK", fontSize = 12.sp)
@@ -882,7 +1312,7 @@ private fun ConfigScreen(prefs: AppPreferences) {
             }
         }
 
-        // Tarjeta de Diagnóstico: Probar SMS con Dual-SIM, +51/9 dígitos y DELIVERED
+        // Tarjeta de Diagnóstico: Probar SMS
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

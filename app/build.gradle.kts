@@ -31,7 +31,6 @@ fun escapeBuildConfigString(raw: String): String =
 
 val dotEnv = loadDotEnv(rootProject.file(".env"))
 val envBackendUrl = (dotEnv["BACKEND_URL"] ?: "https://sgdtools.soporgram.com").trim().trimEnd('/')
-val envApiKey = (dotEnv["APP_API_KEY"] ?: "pronabec_sms_app_2026_clave_segura").trim()
 val envPauseSeconds = (dotEnv["SMS_PAUSE_SECONDS"]?.toIntOrNull() ?: 6).coerceIn(3, 20)
 
 android {
@@ -42,11 +41,10 @@ android {
         applicationId = "pe.gob.pronabec.smsnotificador"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "2.0.0"
 
         buildConfigField("String", "BACKEND_URL", "\"${escapeBuildConfigString(envBackendUrl)}\"")
-        buildConfigField("String", "APP_API_KEY", "\"${escapeBuildConfigString(envApiKey)}\"")
         buildConfigField("int", "SMS_PAUSE_SECONDS", envPauseSeconds.toString())
     }
 

@@ -1,17 +1,78 @@
 package pe.gob.pronabec.smsnotificador.data
 
-import com.google.gson.annotations.SerializedName
-
 data class PingResponse(
     val ok: Boolean = false,
     val service: String = "",
     val timestamp: String = "",
 )
 
+data class MobileUser(
+    val id: String = "",
+    val username: String = "",
+    val nombreCompleto: String = "",
+    val email: String? = null,
+    val rol: String = "OPERADOR",
+    val mustChangePassword: Boolean = false,
+)
+
+data class MobileLoginRequest(
+    val username: String,
+    val password: String,
+    val deviceName: String? = null,
+)
+
+data class MobileRefreshRequest(
+    val refreshToken: String,
+    val deviceName: String? = null,
+)
+
+data class MobileLogoutRequest(
+    val refreshToken: String? = null,
+)
+
+data class ChangePasswordRequest(
+    val currentPassword: String,
+    val newPassword: String,
+)
+
+data class MobileAuthResponse(
+    val ok: Boolean = false,
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val accessExpiresInSeconds: Int = 900,
+    val user: MobileUser = MobileUser(),
+)
+
+data class MeResponse(
+    val user: MobileUser = MobileUser(),
+)
+
+data class SimpleOkResponse(
+    val ok: Boolean = false,
+)
+
+data class OperatorItem(
+    val id: String = "",
+    val username: String = "",
+    val nombreCompleto: String = "",
+    val rol: String = "OPERADOR",
+    val activo: Boolean = true,
+    val totalLotes: Int = 0,
+)
+
+data class LotOwner(
+    val id: String = "",
+    val username: String = "",
+    val nombreCompleto: String = "",
+)
+
 data class SmsLot(
     val excelId: String = "",
     val nombreOriginal: String = "",
     val creadoEn: String = "",
+    val creadoPorUsuarioId: String? = null,
+    val owner: LotOwner? = null,
+    val canExecute: Boolean = false,
     val total: Int = 0,
     val pendientes: Int = 0,
     val enviados: Int = 0,
