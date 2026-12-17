@@ -26,6 +26,7 @@ import pe.gob.pronabec.smsnotificador.data.AppPreferences
 import pe.gob.pronabec.smsnotificador.data.AuthEvents
 import pe.gob.pronabec.smsnotificador.data.UpdateStatusRequest
 import pe.gob.pronabec.smsnotificador.pdf.SmsEvidencePdfGenerator
+import retrofit2.HttpException
 import java.util.Date
 
 data class BatchProgressState(
@@ -35,6 +36,7 @@ data class BatchProgressState(
     val processed: Int = 0,
     val sentOk: Int = 0,
     val failed: Int = 0,
+    val skipped: Int = 0,
     val currentLabel: String = "",
 )
 
@@ -99,11 +101,13 @@ class SmsBatchService : Service() {
                 processed = 0,
                 sentOk = 0,
                 failed = 0,
+                skipped = 0,
                 currentLabel = "Preparando ${pending.size} SMS pendientes…",
             )
 
             var okCount = 0
             var failCount = 0
+            var skippedCount = 0
 
             for ((idx, item) in pending.withIndex()) {
                 if (stopRequested) break
@@ -112,9 +116,32 @@ class SmsBatchService : Service() {
                 _progress.value = _progress.value.copy(currentLabel = stepText)
                 updateNotification(stepText)
 
+                // Reclamo atómico en Backend para evitar doble envío cuando propietario y Admin operan en paralelo
+                var claimed = true
                 try {
                     api.updateStatus(item.id, UpdateStatusRequest(estado = "ENVIANDO", simInfo = simLabel))
+                } catch (e: HttpException) {
+                    if (e.code() == 409) {
+                        claimed = false
+                        skippedCount += 1
+                        val skipText = "Omitido (ya procesado en otro dispositivo): ${item.telefono}"
+                        _progress.value = _progress.value.copy(
+                            processed = idx + 1,
+                            skipped = skippedCount,
+                            currentLabel = skipText,
+                        )
+                        updateNotification(skipText)
+                    } else if (e.code() == 403) {
+                        _progress.value = _progress.value.copy(
+                            currentLabel = "Sin permiso: ${ApiClientFactory.extractErrorMessage(e)}",
+                        )
+                        break
+                    }
                 } catch (_: Exception) {
+                }
+
+                if (!claimed) {
+                    continue
                 }
 
                 val sendRes = SmsSenderHelper.sendMultipartSms(
@@ -188,6 +215,7 @@ class SmsBatchService : Service() {
                     processed = idx + 1,
                     sentOk = okCount,
                     failed = failCount,
+                    skipped = skippedCount,
                 )
 
                 if (!stopRequested && idx < pending.lastIndex) {

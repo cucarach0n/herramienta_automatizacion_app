@@ -38,10 +38,12 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +97,7 @@ import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import pe.gob.pronabec.smsnotificador.data.ApiClientFactory
+import pe.gob.pronabec.smsnotificador.data.ApkReleaseInfo
 import pe.gob.pronabec.smsnotificador.data.AppPreferences
 import pe.gob.pronabec.smsnotificador.data.AuthEvents
 import pe.gob.pronabec.smsnotificador.data.AuthStorage
@@ -115,6 +118,7 @@ import pe.gob.pronabec.smsnotificador.ui.theme.BrandIconWithSantaHat
 import pe.gob.pronabec.smsnotificador.ui.theme.ChristmasGarlandStrip
 import pe.gob.pronabec.smsnotificador.ui.theme.SgdTheme
 import pe.gob.pronabec.smsnotificador.ui.theme.SgdToolsTheme
+import retrofit2.HttpException
 import java.util.Date
 
 class MainActivity : ComponentActivity() {
@@ -247,6 +251,8 @@ fun SgdToolsMainApp(
     var editingItem by remember { mutableStateOf<SmsQueueItem?>(null) }
     var editingPhone by remember { mutableStateOf("") }
     var manualCaptureItem by remember { mutableStateOf<SmsQueueItem?>(null) }
+    var pendingDelegatedBatchLot by remember { mutableStateOf<SmsLot?>(null) }
+    var apkInfo by remember { mutableStateOf<ApkReleaseInfo?>(null) }
 
     val batchState by SmsBatchService.progress.collectAsState()
 
@@ -370,6 +376,34 @@ fun SgdToolsMainApp(
         }
     }
 
+    fun loadApkInfoSilently() {
+        scope.launch {
+            try {
+                apkInfo = withContext(Dispatchers.IO) { getApi().getApkInfo() }
+            } catch (_: Exception) {
+                // Endpoint opcional: no interrumpir flujo si el servidor es anterior
+            }
+        }
+    }
+
+    fun startBatchServiceForLot(lot: SmsLot) {
+        val i = Intent(context, SmsBatchService::class.java).apply {
+            action = SmsBatchService.ACTION_START
+            putExtra(SmsBatchService.EXTRA_EXCEL_ID, lot.excelId)
+        }
+        ContextCompat.startForegroundService(context, i)
+    }
+
+    fun openWebForApkUpdate() {
+        try {
+            val base = prefs.serverUrl.trim().trimEnd('/')
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(base))
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            Toast.makeText(context, "No se pudo abrir el navegador: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     LaunchedEffect(user.id) {
         if (!hasSmsPermission) {
             permLauncher.launch(requiredPermissions)
@@ -378,6 +412,7 @@ fun SgdToolsMainApp(
         selectedLot = null
         items = emptyList()
         loadOperatorsAndLots(user.id)
+        loadApkInfoSilently()
     }
 
     LaunchedEffect(batchState.processed, batchState.running) {
@@ -497,6 +532,51 @@ fun SgdToolsMainApp(
                     }
                 }
 
+                val updateAvailable = apkInfo?.let {
+                    it.available && it.versionCode > BuildConfig.VERSION_CODE
+                } == true
+                if (updateAvailable) {
+                    val info = apkInfo!!
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                tint = Color(0xFF15803D),
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "Nueva versión disponible: v${info.versionName}",
+                                    color = Color(0xFF065F46),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                )
+                                Text(
+                                    text = "Instalada: v${BuildConfig.VERSION_NAME} · Descárgala desde la web.",
+                                    color = Color(0xFF047857),
+                                    fontSize = 11.sp,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = { openWebForApkUpdate() },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text("Abrir web", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+
                 if (errorBanner != null) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF7ED)),
@@ -548,11 +628,11 @@ fun SgdToolsMainApp(
                                 permLauncher.launch(requiredPermissions)
                                 return@QueueScreen
                             }
-                            val i = Intent(context, SmsBatchService::class.java).apply {
-                                action = SmsBatchService.ACTION_START
-                                putExtra(SmsBatchService.EXTRA_EXCEL_ID, lot.excelId)
+                            if (lot.isDelegatedAdmin) {
+                                pendingDelegatedBatchLot = lot
+                            } else {
+                                startBatchServiceForLot(lot)
                             }
-                            ContextCompat.startForegroundService(context, i)
                         },
                         onStopBatch = {
                             val i = Intent(context, SmsBatchService::class.java).apply {
@@ -576,6 +656,34 @@ fun SgdToolsMainApp(
                                     val simOpt = SmsSenderHelper.listActiveSims(context)
                                         .firstOrNull { it.subscriptionId == prefs.selectedSubId }
                                     val simLabel = simOpt?.carrierName ?: "SIM Principal"
+
+                                    // Reclamo atómico en Backend para evitar doble envío en paralelo
+                                    val claimed = try {
+                                        withContext(Dispatchers.IO) {
+                                            getApi().updateStatus(
+                                                item.id,
+                                                UpdateStatusRequest("ENVIANDO", simLabel),
+                                            )
+                                        }
+                                        true
+                                    } catch (e: HttpException) {
+                                        if (e.code() == 409) {
+                                            Toast.makeText(
+                                                context,
+                                                ApiClientFactory.extractErrorMessage(
+                                                    e,
+                                                    "Este SMS ya fue enviado o está siendo procesado por otro dispositivo.",
+                                                ),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                            selectedLot?.let { loadItemsForLot(it) }
+                                            false
+                                        } else {
+                                            throw e
+                                        }
+                                    }
+                                    if (!claimed) return@launch
+
                                     val res = withContext(Dispatchers.IO) {
                                         SmsSenderHelper.sendMultipartSms(
                                             context = context,
@@ -675,12 +783,53 @@ fun SgdToolsMainApp(
                     2 -> ConfigScreen(
                         user = user,
                         prefs = prefs,
+                        apkInfo = apkInfo,
+                        onRefreshApkInfo = { loadApkInfoSilently() },
+                        onOpenWebForUpdate = { openWebForApkUpdate() },
                         onOpenChangePassword = onOpenChangePassword,
                         onLogout = onLogout,
                     )
                 }
             }
         }
+    }
+
+    // Diálogo de confirmación explícito cuando un ADMIN va a enviar el lote SMS de otro operador
+    val delegatedLot = pendingDelegatedBatchLot
+    if (delegatedLot != null) {
+        val ownerDesc = delegatedLot.owner?.let { "${it.nombreCompleto} (@${it.username})" } ?: "otro operador"
+        val pendCount = items.count { it.estado == "PENDIENTE" && it.telefono.isNotBlank() }
+        AlertDialog(
+            onDismissRequest = { pendingDelegatedBatchLot = null },
+            title = { Text("Confirmar envío como Administrador", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Vas a enviar $pendCount SMS pendiente(s) del lote #${delegatedLot.excelId} (${delegatedLot.nombreOriginal}) perteneciente a $ownerDesc.",
+                        fontSize = 13.sp,
+                    )
+                    Text(
+                        text = "Los mensajes saldrán desde la SIM de este celular y las evidencias PDF se guardarán automáticamente en las carpetas del propietario.",
+                        fontSize = 12.sp,
+                        color = Color(0xFF475569),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val target = delegatedLot
+                    pendingDelegatedBatchLot = null
+                    startBatchServiceForLot(target)
+                }) {
+                    Text("Sí, enviar lote")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDelegatedBatchLot = null }) {
+                    Text("Cancelar")
+                }
+            },
+        )
     }
 
     // Diálogo para editar el celular de un becario (solo disponible en lotes propios)
@@ -741,9 +890,12 @@ private fun LotsScreen(
     onSelectLot: (SmsLot) -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
+    val isAdmin = currentUser.rol.equals("ADMIN", ignoreCase = true)
+    val isAllSelected = isAdmin && selectedOperatorId == "all"
     val isOwn = selectedOperatorId == currentUser.id
     val selectedOp = operators.firstOrNull { it.id == selectedOperatorId }
     val selectedLabel = when {
+        isAllSelected -> "Todos los operadores (Vista Admin)"
         isOwn -> "Mis lotes — ${currentUser.nombreCompleto} (@${currentUser.username})"
         selectedOp != null -> "${selectedOp.nombreCompleto} (@${selectedOp.username})"
         else -> "Operador #$selectedOperatorId"
@@ -774,10 +926,11 @@ private fun LotsScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Operador", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = SgdTheme.colors.headerBg)
                     }
-                    if (!isOwn) {
-                        StatusChip("Solo lectura", Color(0xFFFEF3C7), Color(0xFFB45309))
-                    } else {
-                        StatusChip("Mis lotes", Color(0xFFDCFCE7), Color(0xFF15803D))
+                    when {
+                        isAllSelected -> StatusChip("Todos · Admin", Color(0xFFE0F2FE), Color(0xFF0369A1))
+                        isOwn -> StatusChip("Mis lotes", Color(0xFFDCFCE7), Color(0xFF15803D))
+                        isAdmin -> StatusChip("Modo Admin", Color(0xFFE0F2FE), Color(0xFF0369A1))
+                        else -> StatusChip("Solo lectura", Color(0xFFFEF3C7), Color(0xFFB45309))
                     }
                 }
 
@@ -802,6 +955,25 @@ private fun LotsScreen(
                         onDismissRequest = { menuExpanded = false },
                         modifier = Modifier.fillMaxWidth(0.9f),
                     ) {
+                        if (isAdmin) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Todos los operadores (todas las colas SMS)",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = SgdTheme.colors.accentText,
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    if (selectedOperatorId != "all") {
+                                        onChangeOperator("all")
+                                    }
+                                },
+                            )
+                        }
+
                         val effectiveOps = if (operators.any { it.id == currentUser.id }) {
                             operators
                         } else {
@@ -849,9 +1021,13 @@ private fun LotsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "Consulta en solo lectura. No podrás enviar SMS.",
+                            text = if (isAdmin) {
+                                "Modo Administrador: envío SMS, edición y evidencias habilitados. Los PDFs se guardan en las carpetas del propietario."
+                            } else {
+                                "Consulta en solo lectura. No podrás enviar SMS."
+                            },
                             fontSize = 11.sp,
-                            color = Color(0xFFB45309),
+                            color = if (isAdmin) Color(0xFF0369A1) else Color(0xFFB45309),
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(
@@ -906,7 +1082,9 @@ private fun LotsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("Lote #${lot.excelId}", fontSize = 11.sp, color = Color(0xFF64748B))
-                            if (!lot.canExecute) {
+                            if (lot.isDelegatedAdmin && lot.canExecute) {
+                                StatusChip("Admin · Habilitado", Color(0xFFE0F2FE), Color(0xFF0369A1))
+                            } else if (!lot.canExecute) {
                                 StatusChip("Solo lectura", Color(0xFFFEF3C7), Color(0xFFB45309))
                             }
                         }
@@ -955,7 +1133,7 @@ private fun QueueScreen(
     val readOnly = !lot.canExecute
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Banner de Solo Lectura cuando el lote es de otro operador
+        // Banner de Solo Lectura o Modo Administrador delegado cuando el lote es de otro operador
         if (readOnly) {
             Card(
                 colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB)),
@@ -977,6 +1155,31 @@ private fun QueueScreen(
                     Text(
                         text = "Modo Solo Lectura · Lote de ${lot.owner?.nombreCompleto ?: "otro operador"}. Puedes consultar estados, pero no enviar SMS ni editar números.",
                         color = Color(0xFF92400E),
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+        } else if (lot.isDelegatedAdmin) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.Default.Security,
+                        contentDescription = null,
+                        tint = Color(0xFF0369A1),
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Modo Administrador · Lote de ${lot.owner?.nombreCompleto ?: "otro operador"} (@${lot.owner?.username ?: ""}). Los SMS saldrán desde este celular y las evidencias PDF se guardarán en las carpetas del propietario.",
+                        color = Color(0xFF0C4A6E),
                         fontSize = 11.sp,
                     )
                 }
@@ -1045,7 +1248,11 @@ private fun QueueScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "${batchState.currentLabel} (${batchState.sentOk} OK · ${batchState.failed} Err)",
+                        buildString {
+                            append("${batchState.currentLabel} (${batchState.sentOk} OK · ${batchState.failed} Err")
+                            if (batchState.skipped > 0) append(" · ${batchState.skipped} Omit.")
+                            append(")")
+                        },
                         fontSize = 11.sp,
                         color = SgdTheme.colors.accentText,
                     )
@@ -1164,6 +1371,9 @@ private fun QueueScreen(
 private fun ConfigScreen(
     user: MobileUser,
     prefs: AppPreferences,
+    apkInfo: ApkReleaseInfo?,
+    onRefreshApkInfo: () -> Unit,
+    onOpenWebForUpdate: () -> Unit,
     onOpenChangePassword: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -1226,6 +1436,70 @@ private fun ConfigScreen(
                             Icon(Icons.Default.ExitToApp, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Cerrar sesión", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Tarjeta de Versión y Actualizaciones de la App
+        item {
+            val hasNewer = apkInfo?.let { it.available && it.versionCode > BuildConfig.VERSION_CODE } == true
+            Card(colors = CardDefaults.cardColors(containerColor = Color.White)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Versión de SGDTOOLS APP", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        StatusChip(
+                            text = if (hasNewer) "Actualización" else "Al día",
+                            bg = if (hasNewer) Color(0xFFFEF3C7) else Color(0xFFDCFCE7),
+                            fg = if (hasNewer) Color(0xFFB45309) else Color(0xFF15803D),
+                        )
+                    }
+                    Text(
+                        text = "Instalada: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                        fontSize = 12.sp,
+                        color = Color(0xFF334155),
+                    )
+                    if (apkInfo?.available == true) {
+                        Text(
+                            text = "Publicada en servidor: v${apkInfo.versionName} (code ${apkInfo.versionCode})",
+                            fontSize = 12.sp,
+                            color = SgdTheme.colors.accentText,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        if (apkInfo.releaseNotes.isNotBlank()) {
+                            Text(
+                                text = apkInfo.releaseNotes,
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B),
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "No hay una actualización publicada en el servidor.",
+                            fontSize = 11.sp,
+                            color = Color(0xFF64748B),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (apkInfo?.available == true) {
+                            Button(
+                                onClick = onOpenWebForUpdate,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.SystemUpdate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (hasNewer) "Descargar v${apkInfo.versionName}" else "Abrir web", fontSize = 12.sp)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onRefreshApkInfo,
+                        ) {
+                            Text("Verificar", fontSize = 12.sp)
                         }
                     }
                 }

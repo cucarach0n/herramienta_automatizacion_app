@@ -85,6 +85,7 @@ data class SmsLot(
     val creadoPorUsuarioId: String? = null,
     val owner: LotOwner? = null,
     val canExecute: Boolean = false,
+    val isDelegatedAdmin: Boolean = false,
     val total: Int = 0,
     val pendientes: Int = 0,
     val enviados: Int = 0,
@@ -113,6 +114,20 @@ data class SmsQueueItem(
     val simInfo: String = "",
     val errorDetalle: String? = null,
     val enviadoEn: String? = null,
+    val enviadoPorUsuarioId: String? = null,
+)
+
+data class ApkReleaseInfo(
+    val available: Boolean = false,
+    val versionName: String = "",
+    val versionCode: Int = 0,
+    val originalName: String = "",
+    val fileName: String = "",
+    val sizeBytes: Long = 0L,
+    val sha256: String = "",
+    val releaseNotes: String = "",
+    val uploadedAt: String? = null,
+    val uploadedBy: LotOwner? = null,
 )
 
 data class UpdatePhoneRequest(

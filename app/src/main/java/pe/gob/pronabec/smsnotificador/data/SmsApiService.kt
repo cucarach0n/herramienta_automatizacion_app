@@ -2,6 +2,7 @@ package pe.gob.pronabec.smsnotificador.data
 
 import android.content.Context
 import android.os.Build
+import pe.gob.pronabec.smsnotificador.BuildConfig
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import okhttp3.Authenticator
@@ -54,6 +55,9 @@ interface SmsApiService {
     // ---- SMS Gateway ----
     @GET("api/sms/app/ping")
     suspend fun ping(): PingResponse
+
+    @GET("api/sms/apk/info")
+    suspend fun getApkInfo(): ApkReleaseInfo
 
     @GET("api/sms/app/lots")
     suspend fun listLots(@Query("userId") userId: String? = null): List<SmsLot>
@@ -129,6 +133,7 @@ object ApiClientFactory {
 
                 val builder = req.newBuilder()
                     .header("X-Requested-With", "SGDTOOLS-APP")
+                    .header("X-App-Version", BuildConfig.VERSION_NAME)
 
                 if (!skipAuth && req.header("Authorization").isNullOrBlank()) {
                     val token = authStorage.getAccessToken()
