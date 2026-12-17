@@ -55,9 +55,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -111,13 +111,17 @@ import pe.gob.pronabec.smsnotificador.sms.SmsBatchService
 import pe.gob.pronabec.smsnotificador.sms.SmsSenderHelper
 import pe.gob.pronabec.smsnotificador.ui.ChangePasswordScreen
 import pe.gob.pronabec.smsnotificador.ui.LoginScreen
+import pe.gob.pronabec.smsnotificador.ui.theme.BrandIconWithSantaHat
+import pe.gob.pronabec.smsnotificador.ui.theme.ChristmasGarlandStrip
+import pe.gob.pronabec.smsnotificador.ui.theme.SgdTheme
+import pe.gob.pronabec.smsnotificador.ui.theme.SgdToolsTheme
 import java.util.Date
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
+            SgdToolsTheme {
                 SgdToolsAppRoot()
             }
         }
@@ -382,55 +386,81 @@ fun SgdToolsMainApp(
         }
     }
 
+    val themeColors = SgdTheme.colors
+    val navItemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = themeColors.navSelectedContent,
+        selectedTextColor = themeColors.navSelectedContent,
+        indicatorColor = themeColors.navIndicator,
+        unselectedIconColor = themeColors.navUnselectedContent,
+        unselectedTextColor = themeColors.navUnselectedContent,
+    )
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("SGDTOOLS APP", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                        Text(
-                            text = selectedLot?.nombreOriginal ?: "@${user.username} · ${user.nombreCompleto}",
-                            fontSize = 11.sp,
-                            color = Color(0xFFBAE6FD),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF0F172A),
-                    titleContentColor = Color.White,
-                    actionIconContentColor = Color.White,
-                ),
-                actions = {
-                    IconButton(onClick = {
-                        if (activeTab == 1 && selectedLot != null) loadItemsForLot(selectedLot!!)
-                        else loadOperatorsAndLots(selectedOperatorId)
-                    }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
-                    }
-                },
-            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            BrandIconWithSantaHat(
+                                icon = Icons.Default.Sms,
+                                boxSize = 34.dp,
+                                iconSize = 18.dp,
+                                cornerRadius = 10.dp,
+                            )
+                            Column {
+                                Text("SGDTOOLS APP", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                Text(
+                                    text = selectedLot?.nombreOriginal ?: "@${user.username} · ${user.nombreCompleto}",
+                                    fontSize = 11.sp,
+                                    color = themeColors.headerSubtitle,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = themeColors.headerBg,
+                        titleContentColor = Color.White,
+                        actionIconContentColor = Color.White,
+                    ),
+                    actions = {
+                        IconButton(onClick = {
+                            if (activeTab == 1 && selectedLot != null) loadItemsForLot(selectedLot!!)
+                            else loadOperatorsAndLots(selectedOperatorId)
+                        }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Actualizar")
+                        }
+                    },
+                )
+                ChristmasGarlandStrip()
+            }
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = themeColors.navContainer) {
                 NavigationBarItem(
                     selected = activeTab == 0,
                     onClick = { activeTab = 0; loadLotsOnly(selectedOperatorId) },
                     icon = { Icon(Icons.Default.Folder, contentDescription = "Lotes") },
                     label = { Text("Lotes") },
+                    colors = navItemColors,
                 )
                 NavigationBarItem(
                     selected = activeTab == 1,
                     onClick = { activeTab = 1 },
                     icon = { Icon(Icons.Default.Sms, contentDescription = "Cola SMS") },
                     label = { Text("Cola SMS") },
+                    colors = navItemColors,
                 )
                 NavigationBarItem(
                     selected = activeTab == 2,
                     onClick = { activeTab = 2 },
                     icon = { Icon(Icons.Default.Settings, contentDescription = "Configuración") },
                     label = { Text("Config") },
+                    colors = navItemColors,
                 )
             }
         },
@@ -438,7 +468,7 @@ fun SgdToolsMainApp(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFFF1F5F9))
+                .background(themeColors.pageBg)
                 .padding(innerPadding),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -738,11 +768,11 @@ private fun LotsScreen(
                         Icon(
                             Icons.Default.Person,
                             contentDescription = null,
-                            tint = Color(0xFF0F172A),
+                            tint = SgdTheme.colors.headerBg,
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("Operador", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color(0xFF0F172A))
+                        Text("Operador", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = SgdTheme.colors.headerBg)
                     }
                     if (!isOwn) {
                         StatusChip("Solo lectura", Color(0xFFFEF3C7), Color(0xFFB45309))
@@ -1017,7 +1047,7 @@ private fun QueueScreen(
                     Text(
                         "${batchState.currentLabel} (${batchState.sentOk} OK · ${batchState.failed} Err)",
                         fontSize = 11.sp,
-                        color = Color(0xFF0369A1),
+                        color = SgdTheme.colors.accentText,
                     )
                 }
             }
@@ -1077,7 +1107,7 @@ private fun QueueScreen(
                             )
                             if (!readOnly) {
                                 IconButton(onClick = { onEditPhone(item) }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Editar celular", tint = Color(0xFF0284C7))
+                                    Icon(Icons.Default.Edit, contentDescription = "Editar celular", tint = SgdTheme.colors.accentIcon)
                                 }
                             }
                         }
@@ -1170,7 +1200,7 @@ private fun ConfigScreen(
                         Column(Modifier.weight(1f)) {
                             Text("Cuenta activa", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Text(user.nombreCompleto, fontSize = 13.sp, color = Color(0xFF0F172A))
-                            Text("@${user.username}", fontSize = 12.sp, color = Color(0xFF0369A1))
+                            Text("@${user.username}", fontSize = 12.sp, color = SgdTheme.colors.accentText)
                         }
                         StatusChip(
                             text = user.rol,
@@ -1306,7 +1336,7 @@ private fun ConfigScreen(
 
                     if (pingStatus != null) {
                         Spacer(Modifier.height(4.dp))
-                        Text(pingStatus!!, fontSize = 12.sp, color = Color(0xFF0369A1))
+                        Text(pingStatus!!, fontSize = 12.sp, color = SgdTheme.colors.accentText)
                     }
                 }
             }

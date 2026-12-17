@@ -52,6 +52,8 @@ import pe.gob.pronabec.smsnotificador.data.ApiClientFactory
 import pe.gob.pronabec.smsnotificador.data.AuthStorage
 import pe.gob.pronabec.smsnotificador.data.ChangePasswordRequest
 import pe.gob.pronabec.smsnotificador.data.MobileUser
+import pe.gob.pronabec.smsnotificador.ui.theme.ChristmasGarlandStrip
+import pe.gob.pronabec.smsnotificador.ui.theme.SgdTheme
 
 @Composable
 fun ChangePasswordScreen(
@@ -79,11 +81,12 @@ fun ChangePasswordScreen(
     val hasSymbol = newPwd.any { !it.isLetterOrDigit() }
     val matchesConfirm = confirmPwd.isNotEmpty() && newPwd == confirmPwd
     val canSubmit = currentPwd.isNotEmpty() && hasLen && hasUpper && hasLower && hasDigit && hasSymbol && matchesConfirm
+    val themeColors = SgdTheme.colors
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF1F5F9))
+            .background(themeColors.pageBg)
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.Center,
@@ -97,7 +100,7 @@ fun ChangePasswordScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF0F172A))
+                    .background(themeColors.headerBg)
                     .padding(18.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,12 +115,13 @@ fun ChangePasswordScreen(
                         )
                         Text(
                             text = "SGDTOOLS APP · @${user.username}",
-                            color = Color(0xFFBAE6FD),
+                            color = themeColors.headerSubtitle,
                             fontSize = 12.sp,
                         )
                     }
                 }
             }
+            ChristmasGarlandStrip()
 
             Column(
                 modifier = Modifier.padding(18.dp),
@@ -243,7 +247,7 @@ fun ChangePasswordScreen(
                         },
                         enabled = !loading && canSubmit,
                         modifier = Modifier.weight(1.3f),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A)),
+                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.primaryButton),
                     ) {
                         if (loading) {
                             CircularProgressIndicator(

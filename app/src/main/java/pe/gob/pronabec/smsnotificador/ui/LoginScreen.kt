@@ -1,6 +1,7 @@
 package pe.gob.pronabec.smsnotificador.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +74,11 @@ import pe.gob.pronabec.smsnotificador.data.MobileLoginRequest
 import pe.gob.pronabec.smsnotificador.data.MobileQrLoginRequest
 import pe.gob.pronabec.smsnotificador.data.MobileUser
 import pe.gob.pronabec.smsnotificador.data.QrLoginPayload
+import pe.gob.pronabec.smsnotificador.ui.theme.BrandIconWithSantaHat
+import pe.gob.pronabec.smsnotificador.ui.theme.ChristmasGarlandStrip
+import pe.gob.pronabec.smsnotificador.ui.theme.ChristmasSnowfallOverlay
+import pe.gob.pronabec.smsnotificador.ui.theme.HOLIDAY_GREETING
+import pe.gob.pronabec.smsnotificador.ui.theme.SgdTheme
 
 @Composable
 fun LoginScreen(
@@ -210,16 +217,23 @@ fun LoginScreen(
     }
 
     val anyLoading = loading || qrLoading
+    val themeColors = SgdTheme.colors
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF020617), Color(0xFF0F172A), Color(0xFF1E3A5F)),
+                    colors = themeColors.loginGradient,
                 ),
             ),
     ) {
+        // Nieve sutil de fondo durante la ventana navideña (1 dic – 6 ene)
+        ChristmasSnowfallOverlay(
+            modifier = Modifier.fillMaxSize(),
+            flakeCount = 28,
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -238,23 +252,16 @@ fun LoginScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF0F172A))
-                        .padding(horizontal = 24.dp, vertical = 24.dp),
+                        .background(themeColors.headerBg)
+                        .padding(start = 24.dp, end = 24.dp, top = 26.dp, bottom = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(54.dp)
-                            .background(Color(0x3338BDF8), RoundedCornerShape(16.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Sms,
-                            contentDescription = null,
-                            tint = Color(0xFF7DD3FC),
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
+                    BrandIconWithSantaHat(
+                        icon = Icons.Default.Sms,
+                        boxSize = 54.dp,
+                        iconSize = 28.dp,
+                        cornerRadius = 16.dp,
+                    )
                     Spacer(Modifier.height(12.dp))
                     Text(
                         text = "SGDTOOLS APP",
@@ -262,6 +269,23 @@ fun LoginScreen(
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,
                     )
+                    if (themeColors.isChristmas) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            color = themeColors.festivePillBg,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(1.dp, themeColors.festivePillBorder),
+                        ) {
+                            Text(
+                                text = "✦ $HOLIDAY_GREETING",
+                                color = themeColors.festivePillText,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Text(
                         text = "Envío SMS y Evidencia PDF · Acceso autorizado",
                         color = Color(0xFFCBD5E1),
@@ -269,6 +293,7 @@ fun LoginScreen(
                         textAlign = TextAlign.Center,
                     )
                 }
+                ChristmasGarlandStrip()
 
                 // Formulario
                 Column(
@@ -338,7 +363,7 @@ fun LoginScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F172A)),
+                        colors = ButtonDefaults.buttonColors(containerColor = themeColors.primaryButton),
                     ) {
                         if (loading) {
                             CircularProgressIndicator(
@@ -459,7 +484,7 @@ fun LoginScreen(
                                     color = if (pingStatus?.startsWith("Conectado OK") == true) {
                                         Color(0xFF15803D)
                                     } else {
-                                        Color(0xFF0369A1)
+                                        themeColors.accentText
                                     },
                                 )
                             }
@@ -486,7 +511,7 @@ fun LoginScreen(
                         text = pending.serverUrl,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp,
-                        color = Color(0xFF0369A1),
+                        color = themeColors.accentText,
                     )
                     Text(
                         "¿Deseas conectarte a ese servidor e iniciar sesión?",
